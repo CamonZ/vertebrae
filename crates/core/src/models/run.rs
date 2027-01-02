@@ -1,5 +1,6 @@
 //! Durable TaskRuns and their summaries, controls and traces.
 
+use super::admission::{AdmissionDiagnosis, reported};
 use super::execution::{SessionLog, StepExecution};
 use crate::id::{ProjectId, StepExecutionId, TaskId, TaskRunId, UserId};
 use chrono::{DateTime, Utc};
@@ -145,6 +146,16 @@ pub struct TaskRun {
     /// Daemon that executes this attempt, recorded with `actual_location_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual_daemon_id: Option<uuid::Uuid>,
+
+    /// Why the run could not start at Sacrum's last check. Null when nothing
+    /// stands in its way; absent when unknown, as in live events and from a
+    /// Sacrum that predates diagnoses.
+    #[serde(
+        default,
+        deserialize_with = "reported",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub admission_diagnosis: Option<Option<Box<AdmissionDiagnosis>>>,
 
     /// Creation timestamp from Sacrum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -374,6 +385,69 @@ mod tests {
         assert_eq!(run.actual_location_id.map(|id| id.as_u128()), location);
         assert_eq!(run.actual_daemon_id.map(|id| id.as_u128()), daemon);
         assert_eq!(serde_json::to_value(run).unwrap(), wire);
+    }
+
+    fn queued_run(diagnosis: Option<serde_json::Value>) -> serde_json::Value {
+        let mut run = serde_json::json!({
+            "id": crate::fixture_id("run"), "task_id": crate::fixture_id("task"),
+            "project_id": crate::fixture_id("project"),
+            "status": "queued", "max_concurrency": null,
+        });
+        if let Some(diagnosis) = diagnosis {
+            run["admission_diagnosis"] = diagnosis;
+        }
+        run
+    }
+
+    #[hegel::test(test_cases = 256)]
+    fn a_diagnosis_survives_without_a_step_and_apart_from_none(tc: hegel::TestCase) {
+        let (sacrums, ours) = tc.draw(gs::sampled_from(vec![
+            ("DEPENDENCY", "dependency"),
+            ("OWNER_CONFLICT", "owner_conflict"),
+            ("MISSING_EVIDENCE", "missing_evidence"),
+            ("HEALTH", "health"),
+            ("CAPACITY", "capacity"),
+            ("INTERNAL", "internal"),
+            ("ADDED_LATER", "unrecognized"),
+        ]));
+        let uuid = || gs::optional(gs::integers::<u128>());
+        let machine = |id: Option<u128>| id.map(canonical_uuid_text);
+        let blockers: Vec<String> = tc
+            .draw(gs::vecs(gs::integers::<u128>()).max_size(3))
+            .into_iter()
+            .map(canonical_uuid_text)
+            .collect();
+        let mut wire = serde_json::json!({
+            "code": tc.draw(gs::text()),
+            "category": sacrums,
+            "assigned_daemon_id": machine(tc.draw(uuid())),
+            "assigned_location_id": machine(tc.draw(uuid())),
+            "expected_daemon_id": machine(tc.draw(uuid())),
+            "expected_location_id": machine(tc.draw(uuid())),
+            "pinned_location_id": machine(tc.draw(uuid())),
+            "blocker_task_ids": blockers,
+            "next_action": tc.draw(gs::text()),
+            "automatic_retry": tc.draw(gs::booleans()),
+            "recorded_at": "2027-01-02T10:00:00.123456Z",
+        });
+
+        let run: TaskRun = serde_json::from_value(queued_run(Some(wire.clone()))).unwrap();
+        assert_eq!(run.latest_step_execution_id, None);
+
+        wire["category"] = ours.into();
+        let forwarded = serde_json::to_value(&run).unwrap();
+        assert_eq!(forwarded, queued_run(Some(wire)));
+        assert_eq!(serde_json::from_value::<TaskRun>(forwarded).unwrap(), run);
+    }
+
+    #[test]
+    fn no_diagnosis_differs_from_an_unknown_one() {
+        for (wire, expected) in [(None, None), (Some(serde_json::Value::Null), Some(None))] {
+            let run: TaskRun = serde_json::from_value(queued_run(wire.clone())).unwrap();
+
+            assert_eq!(run.admission_diagnosis, expected);
+            assert_eq!(serde_json::to_value(run).unwrap(), queued_run(wire));
+        }
     }
 
     /// Formats the wire text without the `uuid` crate, as an independent oracle.

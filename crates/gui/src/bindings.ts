@@ -1549,6 +1549,30 @@ async listTaskPlacements(connectionId: string, taskIds: string[]) : Promise<Resu
 async placeTasks(connectionId: string, taskIds: string[], change: PlacementChange) : Promise<Result<TaskPlacementResults, DaemonCommandError>> {
     return await localServerRpcResult("place_tasks", { connection_id: connectionId, task_ids: taskIds, change }) as Promise<Result<TaskPlacementResults, DaemonCommandError>>;
 },
+async getProjectPlacement(connectionId: string, projectId: string) : Promise<Result<ProjectPlacementSnapshot, DaemonCommandError>> {
+    return await localServerRpcResult("get_project_placement", { connection_id: connectionId, project_id: projectId }) as Promise<Result<ProjectPlacementSnapshot, DaemonCommandError>>;
+},
+/**
+ * Replace the whole policy. Null clears it.
+ */
+async setProjectPlacementPolicy(connectionId: string, projectId: string, policy: PlacementPolicy | null) : Promise<Result<ProjectPolicyMutationResult, DaemonCommandError>> {
+    return await localServerRpcResult("set_project_placement_policy", { connection_id: connectionId, project_id: projectId, policy }) as Promise<Result<ProjectPolicyMutationResult, DaemonCommandError>>;
+},
+async getTaskPlacementPolicy(connectionId: string, taskId: string) : Promise<Result<TaskPlacementPolicySnapshot, DaemonCommandError>> {
+    return await localServerRpcResult("get_task_placement_policy", { connection_id: connectionId, task_id: taskId }) as Promise<Result<TaskPlacementPolicySnapshot, DaemonCommandError>>;
+},
+/**
+ * Replace all additions. Null clears them.
+ */
+async setTaskPlacementAdditions(connectionId: string, taskId: string, additions: PlacementPolicy | null) : Promise<Result<TaskPlacementPolicySnapshot, DaemonCommandError>> {
+    return await localServerRpcResult("set_task_placement_additions", { connection_id: connectionId, task_id: taskId, additions }) as Promise<Result<TaskPlacementPolicySnapshot, DaemonCommandError>>;
+},
+async changeProjectRepository(connectionId: string, change: RepositoryChange) : Promise<Result<ProjectRepositoryMutationResult, DaemonCommandError>> {
+    return await localServerRpcResult("change_project_repository", { connection_id: connectionId, change }) as Promise<Result<ProjectRepositoryMutationResult, DaemonCommandError>>;
+},
+async listCapabilityEvidence(connectionId: string) : Promise<Result<CapabilityEvidenceSnapshot, DaemonCommandError>> {
+    return await localServerRpcResult("list_capability_evidence", { connection_id: connectionId }) as Promise<Result<CapabilityEvidenceSnapshot, DaemonCommandError>>;
+},
 async readRemoteWorkspace(connectionId: string, target: WorkspaceReadTarget, operation: WorkspaceReadOperation, signal?: AbortSignal) : Promise<Result<RemoteWorkspaceSnapshot, DaemonCommandError>> {
     return await localServerRpcResult("read_remote_workspace", { connection_id: connectionId, target, operation }, signal) as Promise<Result<RemoteWorkspaceSnapshot, DaemonCommandError>>;
 },
@@ -2353,7 +2377,7 @@ export type DaemonDetailSnapshot = { connection_id: string; daemon: Daemon | nul
 export type DaemonEnrollment = { state: "not_enrolled" } | { state: "enrolled"; daemon_id: string; endpoint: string } | { state: "retired"; daemon_id: string; endpoint: string } | { state: "legacy"; daemon_id: string; endpoint: string }
 export type DaemonEnrollmentMetadata = { daemon_id: string; status: string; enrolled_at: string | null; credentials: DaemonCredentialMetadata[] }
 export type DaemonEnrollmentSnapshot = { connection_id: string; metadata: DaemonEnrollmentMetadata | null }
-export type DaemonErrorKind = "no_backend" | "stale_connection" | "ambiguous_transport" | "malformed_response" | "unavailable" | "not_found" | "terminal_state" | "active_session" | "ownership_unknown" | "invalid_name" | "invalid_input" | "locations_unsupported" | "location_unavailable" | "location_timed_out" | "unknown_refusal"
+export type DaemonErrorKind = "no_backend" | "stale_connection" | "ambiguous_transport" | "malformed_response" | "unavailable" | "not_found" | "terminal_state" | "active_session" | "active_run" | "ownership_unknown" | "invalid_name" | "invalid_input" | "locations_unsupported" | "placement_policy_unsupported" | "policy_version_unsupported" | "location_unavailable" | "location_timed_out" | "unknown_refusal"
 /**
  * Where an enabled project stands at one location.
  *
@@ -2507,6 +2531,152 @@ export type PlacementOutcome = { kind: "saved" } | { kind: "refused"; reason: Pl
 export type PlacementResult = { task_id: string; outcome: PlacementOutcome }
 export type TaskPlacementsSnapshot = { connection_id: string; placements: TaskPlacement[] }
 export type TaskPlacementResults = { connection_id: string; results: PlacementResult[] }
+/**
+ * Whether the location's inventory lists a checkout.
+ */
+export type CheckoutDiscovery =
+/**
+ * No current and complete inventory covers it.
+ */
+"unknown" | "present" | "absent"
+/**
+ * What the location last reported about the state of the checkout.
+ */
+export type CheckoutReadiness =
+/**
+ * Nothing was reported, or the location could not decide.
+ */
+"unknown" |
+/**
+ * The last report is too old to count.
+ */
+"stale" | "not_ready" | "ready"
+/**
+ * What a location last reported about one declared repository.
+ */
+export type RepositoryObservation = { location_id: string; discovery: CheckoutDiscovery; readiness: CheckoutReadiness; revision: string | null; reported_at: string | null;
+/**
+ * From then on, the readiness is stale.
+ */
+expires_at: string | null }
+/**
+ * A repository that the owner declared as part of a project.
+ */
+export type ProjectRepository = { id: string; project_id: string; name: string;
+/**
+ * The Git remote as `host[:port]/path`.
+ */
+origin: string;
+/**
+ * One for each of the account's locations, also those without a report.
+ */
+locations: RepositoryObservation[] }
+export type CapabilityKind = "os" | "tool" | "service" | "provider" | "harness"
+/**
+ * One capability that can meet a requirement.
+ */
+export type PlacementAlternative = { kind: CapabilityKind; name: string;
+/**
+ * Only tools and services have versions. The minimum is included, and
+ * `below_version` is not.
+ */
+minimum_version: string | null; below_version: string | null }
+/**
+ * Met by any one of its alternatives.
+ */
+export type PlacementRequirement = { any_of: PlacementAlternative[] }
+export type ResourceQuantity = {
+/**
+ * `cpu_cores`, `memory_mib`, `disk_mib` or `accelerator:<name>`.
+ */
+name: string; amount: number }
+/**
+ * What a machine must have, all of it. Nothing here was observed on one.
+ */
+export type PlacementPolicy = {
+/**
+ * Declared repositories that must be checked out.
+ */
+repository_ids: string[]; requirements: PlacementRequirement[]; resources: ResourceQuantity[] }
+export type ProjectPlacement = { project_id: string; repositories: ProjectRepository[];
+/**
+ * What every ticket of the project needs.
+ */
+policy: PlacementPolicy | null }
+export type TaskPlacementPolicy = {
+/**
+ * What the ticket needs beyond its project's policy.
+ */
+additions: PlacementPolicy | null;
+/**
+ * Both together, as Sacrum combines them.
+ */
+effective: PlacementPolicy | null }
+export type RepositoryChange = { kind: "declare"; project_id: string; name: string; origin: string } |
+/**
+ * Whatever is None stays as it is. A new origin discards what machines
+ * reported for the old one.
+ */
+{ kind: "update"; id: string; name: string | null; origin: string | null } |
+/**
+ * Refused while a policy requires the repository.
+ */
+{ kind: "remove"; id: string }
+export type EvidenceStatus =
+/**
+ * A check confirmed that it works, not only that it is installed.
+ */
+"ready" |
+/**
+ * A check found it missing or broken.
+ */
+"unavailable" |
+/**
+ * The machine could not decide.
+ */
+"unknown" |
+/**
+ * The report expired.
+ */
+"stale"
+export type ObservedCapability = { kind: CapabilityKind; name: string; status: EvidenceStatus; version: string | null;
+/**
+ * Set when this only holds inside one project, where it replaces the
+ * machine-wide observation.
+ */
+project_id: string | null }
+export type CapabilityEvidence = { reported_at: string; expires_at: string; entries: ObservedCapability[] }
+/**
+ * The tools and services that one daemon checked.
+ */
+export type DaemonEvidence = { daemon_id: string; location_id: string | null;
+/**
+ * None until the daemon reports some on its current connection.
+ */
+evidence: CapabilityEvidence | null }
+/**
+ * What a project needs from a machine and which repositories it consists of,
+ * as returned by `get_project_placement`.
+ */
+export type ProjectPlacementSnapshot = { connection_id: string; placement: ProjectPlacement }
+/**
+ * The policy that `set_project_placement_policy` stored. Null when cleared.
+ */
+export type ProjectPolicyMutationResult = { connection_id: string; policy: PlacementPolicy | null }
+/**
+ * What a task needs from a machine, as returned by `get_task_placement_policy`
+ * and `set_task_placement_additions`.
+ */
+export type TaskPlacementPolicySnapshot = { connection_id: string; policy: TaskPlacementPolicy }
+/**
+ * The repository after a `change_project_repository`. Null once removed.
+ */
+export type ProjectRepositoryMutationResult = { connection_id: string; repository: ProjectRepository | null }
+/**
+ * What daemons said about their tools and services, as returned by
+ * `list_capability_evidence`.
+ */
+export type CapabilityEvidenceSnapshot = { connection_id: string; daemons: DaemonEvidence[] }
 export type WorkspaceReadOperation = "changes" | "conversation"
 /**
  * The task to read, and the location that must own it.
@@ -5030,6 +5200,70 @@ export type TaskPreviousBucketIdentity = { archived?: boolean | null; level?: Le
  */
 export type TaskRelationsChangedEvent = { scope: ProjectScope; task_id: string }
 /**
+ * What kind of obstacle keeps a run from starting. Decide by this; the codes
+ * are an open set.
+ */
+export type AdmissionCategory =
+/**
+ * Tasks that block this one are incomplete.
+ */
+"dependency" |
+/**
+ * Assignments disagree or name a machine that cannot be used.
+ */
+"owner_conflict" |
+/**
+ * A report that the decision needs is absent, stale or does not match.
+ */
+"missing_evidence" |
+/**
+ * No suitable machine is connected and healthy.
+ */
+"health" |
+/**
+ * Slots or requested resources are in use.
+ */
+"capacity" |
+/**
+ * Sacrum failed unexpectedly and logged the details.
+ */
+"internal" |
+/**
+ * A category that this version does not know.
+ */
+"unrecognized"
+/**
+ * Sacrum's answer to why a run could not start at its last check. It belongs
+ * to the run, so it exists before the run has any step execution.
+ */
+export type AdmissionDiagnosis = { code: string; category: AdmissionCategory;
+/**
+ * Where the task's workspace is.
+ */
+assigned_daemon_id: string | null; assigned_location_id: string | null;
+/**
+ * Where this run has to start. None when any eligible location will do,
+ * or when Sacrum has not looked at locations yet.
+ */
+expected_daemon_id: string | null; expected_location_id: string | null; pinned_location_id: string | null;
+/**
+ * The incomplete tasks that directly block this one.
+ */
+blocker_task_ids: string[];
+/**
+ * Advice for the operator, as display text.
+ */
+next_action: string;
+/**
+ * When false, Sacrum only checks again after an assignment changed or the
+ * task was run again.
+ */
+automatic_retry: boolean;
+/**
+ * When Sacrum first came to this diagnosis.
+ */
+recorded_at: string }
+/**
  * A durable workflow run for a task.
  */
 export type TaskRun = {
@@ -5103,6 +5337,12 @@ actual_location_id?: string | null;
  * Daemon that executes this attempt, recorded with `actual_location_id`.
  */
 actual_daemon_id?: string | null;
+/**
+ * Why the run could not start at Sacrum's last check. Null when nothing
+ * stands in its way; absent when unknown, as in live events and from a
+ * Sacrum that predates diagnoses.
+ */
+admission_diagnosis?: AdmissionDiagnosis | null;
 /**
  * Creation timestamp from Sacrum.
  */

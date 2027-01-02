@@ -274,6 +274,8 @@ pub(super) fn service_error(error: DaemonServiceError) -> ServiceError {
         DaemonServiceError::Unavailable(cause) => ServiceError::network_error(cause.to_string()),
         DaemonServiceError::Refused(_)
         | DaemonServiceError::LocationsUnsupported
+        | DaemonServiceError::PlacementPolicyUnsupported
+        | DaemonServiceError::PolicyVersionUnsupported(_)
         | DaemonServiceError::InvalidName(_)
         | DaemonServiceError::MalformedResponse(_)
         | DaemonServiceError::InvalidInput { .. } => {

@@ -1709,6 +1709,162 @@ async fn tasks_are_placed_on_the_expected_connection_only() {
 }
 
 #[tokio::test]
+async fn placement_policies_are_managed_on_the_expected_connection_only() {
+    const PROJECT: &str = "11111111-1111-4111-8111-111111111111";
+    const REPOSITORY: &str = "22222222-2222-4222-8222-222222222222";
+    const DAEMON: &str = "44444444-4444-4444-8444-444444444444";
+    const TASK: &str = "55555555-5555-4555-8555-555555555555";
+
+    let stored = json!({
+        "version": 1, "repository_ids": [REPOSITORY],
+        "requirements": [{ "any_of": [
+            { "kind": "SERVICE", "name": "podman", "minimum_version": "5", "below_version": null },
+        ] }],
+        "resources": [{ "name": "memory_mib", "amount": 8192 }],
+    });
+    let policy = json!({
+        "repository_ids": [REPOSITORY],
+        "requirements": [{ "any_of": [
+            { "kind": "service", "name": "podman", "minimum_version": "5", "below_version": null },
+        ] }],
+        "resources": [{ "name": "memory_mib", "amount": 8192 }],
+    });
+    let sacrum = MockServer::start().await;
+    for (operation, data) in [
+        (
+            "query ProjectPlacement",
+            json!({ "project": {
+                "id": PROJECT, "repositories": [], "placement_policy": stored,
+            } }),
+        ),
+        (
+            "mutation SetProjectPlacementPolicy",
+            json!({ "set_project_placement_policy": { "placement_policy": null } }),
+        ),
+        (
+            "query TaskPlacementPolicy",
+            json!({ "task": {
+                "placement_additions": null, "effective_placement_policy": stored,
+            } }),
+        ),
+        (
+            "mutation DeleteProjectRepository",
+            json!({ "delete_project_repository": { "id": REPOSITORY } }),
+        ),
+        (
+            "query CapabilityEvidence",
+            json!({ "daemons": [
+                { "id": DAEMON, "location_id": null, "capability_evidence": null },
+            ] }),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(body_string_contains(operation))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+            .expect(1)
+            .mount(&sacrum)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(body_string_contains("mutation SetTaskPlacementAdditions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "errors": [{
+            "message": "Cannot query field \"set_task_placement_additions\" on type \"RootMutationType\"."
+        }] })))
+        .expect(1)
+        .mount(&sacrum)
+        .await;
+
+    let data_dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let client = Arc::new(GraphqlClient::new(SacrumConfig::new(
+        sacrum.uri(),
+        "secret-token".to_string(),
+        PROJECT.to_string(),
+    )));
+    let current = client.connection_identity().to_string();
+    let (server, _state) = spawn_with_client(data_dir.path(), workspace.path(), Some(client)).await;
+    let http = reqwest::Client::new();
+
+    let request = |connection_id: &str, op: &str, mut params: serde_json::Value| {
+        params["connection_id"] = json!(connection_id);
+        serde_json::from_value::<LocalServerRequest>(json!({ "op": op, "params": params }))
+    };
+    let answered = [
+        (
+            "get_project_placement",
+            json!({ "project_id": PROJECT }),
+            json!({ "placement": {
+                "project_id": PROJECT, "repositories": [], "policy": policy,
+            } }),
+        ),
+        (
+            "set_project_placement_policy",
+            json!({ "project_id": PROJECT, "policy": null }),
+            json!({ "policy": null }),
+        ),
+        (
+            "get_task_placement_policy",
+            json!({ "task_id": TASK }),
+            json!({ "policy": { "additions": null, "effective": policy } }),
+        ),
+        (
+            "change_project_repository",
+            json!({ "change": { "kind": "remove", "id": REPOSITORY } }),
+            json!({ "repository": null }),
+        ),
+        (
+            "list_capability_evidence",
+            json!({}),
+            json!({ "daemons": [
+                { "daemon_id": DAEMON, "location_id": null, "evidence": null },
+            ] }),
+        ),
+    ];
+    for (op, params, mut expected) in answered {
+        let answer = post_rpc(
+            &http,
+            &server,
+            &request(&current, op, params.clone()).unwrap(),
+        )
+        .await;
+        let LocalServerResponse::Ok { data } = answer else {
+            panic!("expected Ok for {op}, got {answer:?}");
+        };
+        expected["connection_id"] = json!(current);
+        assert_eq!(serde_json::to_value(&data).unwrap()["value"], expected);
+
+        let stale = request("another", op, params).unwrap();
+        match post_rpc(&http, &server, &stale).await {
+            LocalServerResponse::Error { error } => assert_eq!(error.code, "stale_connection"),
+            other => panic!("expected stale_connection for {op}, got {other:?}"),
+        }
+    }
+
+    let additions = json!({ "task_id": TASK, "additions": policy });
+    let save = request(&current, "set_task_placement_additions", additions).unwrap();
+    match post_rpc(&http, &server, &save).await {
+        LocalServerResponse::Error { error } => {
+            assert_eq!(error.code, "placement_policy_unsupported");
+        }
+        other => panic!("expected placement_policy_unsupported, got {other:?}"),
+    }
+
+    for (op, params) in [
+        (
+            "set_project_placement_policy",
+            json!({ "project_id": PROJECT }),
+        ),
+        ("set_task_placement_additions", json!({ "task_id": TASK })),
+    ] {
+        assert!(
+            request(&current, op, params).is_err(),
+            "{op} clears a policy only when asked to"
+        );
+    }
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn run_artifacts_are_read_from_sacrum() {
     let data_dir = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
@@ -1939,6 +2095,12 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type TargetObservation",
         "export type TaskPlacementsSnapshotDto",
         "export type TaskPlacementResultsDto",
+        "export type ProjectPlacementSnapshotDto",
+        "export type ProjectPolicyMutationResultDto",
+        "export type TaskPlacementPolicySnapshotDto",
+        "export type ProjectRepositoryMutationResultDto",
+        "export type CapabilityEvidenceSnapshotDto",
+        "export type AdmissionDiagnosis",
         "export type RemoteWorkspaceSnapshotDto",
         "export type PlacementChange",
         "export type Obstacle",

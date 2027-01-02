@@ -1,3 +1,16 @@
+/// Why a run could not start, for the types that describe one run. A Sacrum
+/// that predates it is asked again without [`ADMISSION_DIAGNOSIS`].
+macro_rules! admission_diagnosis {
+    () => {
+        "admission_diagnosis { code category assigned_daemon_id assigned_location_id \
+         expected_daemon_id expected_location_id pinned_location_id blocker_task_ids \
+         next_action automatic_retry recorded_at }"
+    };
+}
+pub(crate) use admission_diagnosis;
+
+pub const ADMISSION_DIAGNOSIS: &str = admission_diagnosis!();
+
 /// Fragment for step execution fields.
 /// Absinthe uses snake_case for all field names.
 pub const EXECUTION_FIELDS: &str = r#"
@@ -100,23 +113,33 @@ pub const TASK_RUN_TRACE_FIELDS: &str = r#"
 
 /// Get the active TaskRun for a task, if any.
 /// NOTE: Prepend TASK_RUN_FIELDS when sending.
-pub const ACTIVE_RUN: &str = r#"
+pub const ACTIVE_RUN: &str = concat!(
+    r#"
     query ActiveRun($task_id: Uuid4!) {
         active_run(task_id: $task_id) {
             ...TaskRunFields
+            "#,
+    admission_diagnosis!(),
+    r#"
         }
     }
-"#;
+"#
+);
 
 /// List all TaskRuns for a task.
 /// NOTE: Prepend TASK_RUN_FIELDS when sending.
-pub const TASK_RUNS: &str = r#"
+pub const TASK_RUNS: &str = concat!(
+    r#"
     query TaskRuns($task_id: Uuid4!) {
         task_runs(task_id: $task_id) {
             ...TaskRunFields
+            "#,
+    admission_diagnosis!(),
+    r#"
         }
     }
-"#;
+"#
+);
 
 pub const TASK_SUBTREE_EXECUTION_SUMMARY: &str = r#"
     query TaskSubtreeExecutionSummary($task_id: Uuid4!) {
@@ -135,7 +158,8 @@ pub const TASK_SUBTREE_EXECUTION_SUMMARY: &str = r#"
 ///
 /// History uses TaskRunHistoryRun: it omits `user_id` and `max_concurrency`
 /// from TaskRunFields. Do not spread the full TaskRun fragment here.
-pub const TASK_RUN_HISTORY: &str = r#"
+pub const TASK_RUN_HISTORY: &str = concat!(
+    r#"
     query ProjectRunHistory(
         $project_id: Uuid4!
         $after_updated_at: Datetime
@@ -171,6 +195,9 @@ pub const TASK_RUN_HISTORY: &str = r#"
                     triggered_by_step_execution_id
                     actual_location_id
                     actual_daemon_id
+                    "#,
+    admission_diagnosis!(),
+    r#"
                     inserted_at
                     updated_at
                 }
@@ -186,17 +213,23 @@ pub const TASK_RUN_HISTORY: &str = r#"
             }
         }
     }
-"#;
+"#
+);
 
 /// Get one TaskRun by ID.
 /// NOTE: Prepend TASK_RUN_FIELDS when sending.
-pub const TASK_RUN: &str = r#"
+pub const TASK_RUN: &str = concat!(
+    r#"
     query TaskRun($id: Uuid4!) {
         task_run(id: $id) {
             ...TaskRunFields
+            "#,
+    admission_diagnosis!(),
+    r#"
         }
     }
-"#;
+"#
+);
 
 /// Get the trace tree for a root TaskRun.
 /// NOTE: Prepend TASK_RUN_FIELDS, EXECUTION_FIELDS, SESSION_LOG_FIELDS, and
@@ -377,12 +410,16 @@ pub const STOP_ORCHESTRATOR: &str = r#"
     }
 "#;
 
-pub const RUN_LOG_PAGE: &str = r#"
+pub const RUN_LOG_PAGE: &str = concat!(
+    r#"
     query RunLogPage($run: Uuid4!, $before: String) {
         task_run_log_history(task_run_id: $run, before_cursor: $before, limit: 50) {
             task_run {
                 id task_id project_id status started_at ended_at stop_requested_at
                 latest_step_execution_id actual_location_id actual_daemon_id
+                "#,
+    admission_diagnosis!(),
+    r#"
                 inserted_at updated_at
             }
             entries {
@@ -398,7 +435,8 @@ pub const RUN_LOG_PAGE: &str = r#"
             has_more next_cursor
         }
     }
-"#;
+"#
+);
 
 /// Attachments of a run and of its step executions, newest first.
 pub const RUN_ARTIFACT_LINKS: &str = r#"

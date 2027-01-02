@@ -73,6 +73,25 @@ describe("local server error codes", () => {
     },
   );
 
+  it.each([
+    "placement_policy_unsupported",
+    "policy_version_unsupported",
+    "active_run",
+  ] as const)("tells a policy editor apart a %s answer", async (code) => {
+    mockRpcError({ code, message: "no" });
+
+    const answers: Promise<unknown>[] = [
+      unwrapCommand(commands.getProjectPlacement("conn-1", "proj-1")),
+      unwrapCommand(commands.setProjectPlacementPolicy("conn-1", "proj-1", null)),
+      unwrapCommand(commands.setTaskPlacementAdditions("conn-1", "task-1", null)),
+    ];
+
+    for (const answer of answers) {
+      const thrown: unknown = await answer.catch((error: unknown) => error);
+      expect(daemonErrorKind(thrown)).toBe(code);
+    }
+  });
+
   it("omits the code when the daemon sent none or could not be reached", async () => {
     mockRpcError({ message: "old daemon" });
     expect(await localServerRpcResult("get_task")).toStrictEqual({

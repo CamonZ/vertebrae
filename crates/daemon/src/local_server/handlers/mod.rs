@@ -925,6 +925,37 @@ async fn dispatch_inner(
             task_ids,
             change,
         } => sacrum::place_tasks(state, &connection_id, &task_ids, &change).await,
+        LocalServerRequest::GetProjectPlacement {
+            connection_id,
+            project_id,
+        } => sacrum::get_project_placement(state, &connection_id, project_id).await,
+        LocalServerRequest::SetProjectPlacementPolicy {
+            connection_id,
+            project_id,
+            policy,
+        } => {
+            sacrum::set_project_placement_policy(state, &connection_id, project_id, policy.as_ref())
+                .await
+        }
+        LocalServerRequest::GetTaskPlacementPolicy {
+            connection_id,
+            task_id,
+        } => sacrum::get_task_placement_policy(state, &connection_id, task_id).await,
+        LocalServerRequest::SetTaskPlacementAdditions {
+            connection_id,
+            task_id,
+            additions,
+        } => {
+            sacrum::set_task_placement_additions(state, &connection_id, task_id, additions.as_ref())
+                .await
+        }
+        LocalServerRequest::ChangeProjectRepository {
+            connection_id,
+            change,
+        } => sacrum::change_project_repository(state, &connection_id, &change).await,
+        LocalServerRequest::ListCapabilityEvidence { connection_id } => {
+            sacrum::list_capability_evidence(state, &connection_id).await
+        }
         LocalServerRequest::ReadRemoteWorkspace {
             connection_id,
             target,

@@ -16,16 +16,20 @@ use crate::queries::project_locations::{CHECKOUT_FIELDS, PROJECT_AVAILABILITY};
 
 /// Whether the location's inventory lists a checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "snake_case", deserialize = "SCREAMING_SNAKE_CASE"))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CheckoutDiscovery {
-    /// No complete inventory was received.
+    /// No current and complete inventory covers it.
+    #[serde(alias = "UNKNOWN")]
     Unknown,
+    #[serde(alias = "PRESENT")]
     Present,
+    #[serde(alias = "ABSENT")]
     Absent,
 }
 
 /// What the owner decided about running the project at the location. Clients
-/// read it in lower case from the local server.
+/// read this and the enums around it in lower case from the local server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -40,13 +44,18 @@ pub enum CheckoutPolicy {
 
 /// What the location last reported about the state of the checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "snake_case", deserialize = "SCREAMING_SNAKE_CASE"))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CheckoutReadiness {
-    /// No report since the policy was set.
+    /// Nothing was reported, or the location could not decide.
+    #[serde(alias = "UNKNOWN")]
     Unknown,
     /// The last report is too old to count.
+    #[serde(alias = "STALE")]
     Stale,
+    #[serde(alias = "NOT_READY")]
     NotReady,
+    #[serde(alias = "READY")]
     Ready,
 }
 

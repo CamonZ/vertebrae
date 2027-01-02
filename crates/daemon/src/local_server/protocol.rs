@@ -67,7 +67,10 @@ use vertebrae_review_engine::review_threads::{
     CapturedReviewAnchor, DiscussionEditRequest, MappedReviewThread, ReviewAnchorError,
     ReviewAnchorLocation, ReviewAnchorRequest, ReviewMappingRequest,
 };
-use vertebrae_sacrum_client::{PlacementChange, PlacementResult, ProjectLocations, TaskPlacement};
+use vertebrae_sacrum_client::{
+    DaemonEvidence, PlacementChange, PlacementPolicy, PlacementResult, ProjectLocations,
+    ProjectPlacement, ProjectRepository, RepositoryChange, TaskPlacement, TaskPlacementPolicy,
+};
 use vertebrae_sacrum_realtime::RealtimeUpdate;
 use vertebrae_sacrum_realtime::client::ConnectionState;
 use vertebrae_sacrum_realtime::projections::ProjectedEvent;
@@ -601,6 +604,44 @@ pub struct TaskPlacementResultsDto {
     pub results: Vec<PlacementResult>,
 }
 
+/// What a project needs from a machine and which repositories it consists of,
+/// as returned by `get_project_placement`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProjectPlacementSnapshotDto {
+    pub connection_id: String,
+    pub placement: ProjectPlacement,
+}
+
+/// The policy that `set_project_placement_policy` stored. Null when cleared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProjectPolicyMutationResultDto {
+    pub connection_id: String,
+    pub policy: Option<PlacementPolicy>,
+}
+
+/// What a task needs from a machine, as returned by `get_task_placement_policy`
+/// and `set_task_placement_additions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct TaskPlacementPolicySnapshotDto {
+    pub connection_id: String,
+    pub policy: TaskPlacementPolicy,
+}
+
+/// The repository after a `change_project_repository`. Null once removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProjectRepositoryMutationResultDto {
+    pub connection_id: String,
+    pub repository: Option<ProjectRepository>,
+}
+
+/// What daemons said about their tools and services, as returned by
+/// `list_capability_evidence`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct CapabilityEvidenceSnapshotDto {
+    pub connection_id: String,
+    pub daemons: Vec<DaemonEvidence>,
+}
+
 /// What a task's owning location answered to `read_remote_workspace`.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct RemoteWorkspaceSnapshotDto {
@@ -784,6 +825,15 @@ pub struct CatalogStatusPayload {
     pub has_store: bool,
     pub has_annotations: bool,
     pub has_intelligence: bool,
+}
+
+/// Takes null but no missing field, so that a forgotten one never clears a policy.
+fn explicit<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::deserialize(deserializer)
 }
 
 /// Unified typed RPC request envelope sent to `POST /api/v1/rpc` or over WS.
@@ -1174,6 +1224,35 @@ pub enum LocalServerRequest {
         connection_id: String,
         task_ids: Vec<TaskId>,
         change: PlacementChange,
+    },
+    GetProjectPlacement {
+        connection_id: String,
+        project_id: ProjectId,
+    },
+    /// Replace the whole policy. An explicit null clears it.
+    SetProjectPlacementPolicy {
+        connection_id: String,
+        project_id: ProjectId,
+        #[serde(deserialize_with = "explicit")]
+        policy: Option<PlacementPolicy>,
+    },
+    GetTaskPlacementPolicy {
+        connection_id: String,
+        task_id: TaskId,
+    },
+    /// Replace all additions. An explicit null clears them.
+    SetTaskPlacementAdditions {
+        connection_id: String,
+        task_id: TaskId,
+        #[serde(deserialize_with = "explicit")]
+        additions: Option<PlacementPolicy>,
+    },
+    ChangeProjectRepository {
+        connection_id: String,
+        change: RepositoryChange,
+    },
+    ListCapabilityEvidence {
+        connection_id: String,
     },
     /// Read a task's changes or conversations from the location that owns it.
     /// Never answered from this machine's own checkout or chats.
@@ -1720,6 +1799,11 @@ pub enum LocalServerResult {
     ProjectLocationMutation(ProjectLocationMutationResultDto),
     TaskPlacements(TaskPlacementsSnapshotDto),
     TaskPlacementResults(TaskPlacementResultsDto),
+    ProjectPlacement(ProjectPlacementSnapshotDto),
+    ProjectPolicyMutation(ProjectPolicyMutationResultDto),
+    TaskPlacementPolicy(TaskPlacementPolicySnapshotDto),
+    ProjectRepositoryMutation(ProjectRepositoryMutationResultDto),
+    CapabilityEvidence(CapabilityEvidenceSnapshotDto),
     RemoteWorkspace(RemoteWorkspaceSnapshotDto),
     NotificationPage(NotificationPage),
     Notifications(Vec<Notification>),
@@ -1939,6 +2023,11 @@ fn register_workflow_and_daemon_types(types: &mut specta::TypeCollection) {
     types.register::<ProjectLocationMutationResultDto>();
     types.register::<TaskPlacementsSnapshotDto>();
     types.register::<TaskPlacementResultsDto>();
+    types.register::<ProjectPlacementSnapshotDto>();
+    types.register::<ProjectPolicyMutationResultDto>();
+    types.register::<TaskPlacementPolicySnapshotDto>();
+    types.register::<ProjectRepositoryMutationResultDto>();
+    types.register::<CapabilityEvidenceSnapshotDto>();
     types.register::<RemoteWorkspaceSnapshotDto>();
     types.register::<NotificationPage>();
 }

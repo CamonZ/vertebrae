@@ -19,6 +19,7 @@ pub mod error;
 pub mod execution_service;
 mod hydration;
 pub mod notification_service;
+pub mod placement_policy;
 pub mod project;
 pub mod project_locations;
 pub mod queries;
@@ -42,7 +43,12 @@ pub use daemon_service::{
     DaemonLocation, DaemonRename, DaemonResponse, DaemonServiceError, DaemonStatus, DaemonSummary,
 };
 pub use error::{SacrumClientError, SacrumClientResult};
-
+pub use placement_policy::{
+    CapabilityEvidence, CapabilityKind, DaemonEvidence, EvidenceStatus, ObservedCapability,
+    PlacementAlternative, PlacementPolicy, PlacementRequirement, ProjectPlacement,
+    ProjectRepository, RepositoryChange, RepositoryObservation, ResourceQuantity,
+    TaskPlacementPolicy,
+};
 pub use project::{
     CreateProjectRequest, ProjectListResponse, ProjectOrigin, ProjectResponse, UpdateProjectRequest,
 };

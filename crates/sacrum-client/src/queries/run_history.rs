@@ -1,7 +1,10 @@
 //! Queries for the original history of runs and their step executions.
 
+use super::executions::admission_diagnosis;
+
 /// Scalar run fields shared by Sacrum's bounded history reads.
-pub const HISTORY_RUN_FIELDS: &str = r#"
+pub const HISTORY_RUN_FIELDS: &str = concat!(
+    r#"
     fragment HistoryRunFields on TaskRunHistoryRun {
         id
         task_id
@@ -18,10 +21,14 @@ pub const HISTORY_RUN_FIELDS: &str = r#"
         triggered_by_step_execution_id
         actual_location_id
         actual_daemon_id
+        "#,
+    admission_diagnosis!(),
+    r#"
         inserted_at
         updated_at
     }
-"#;
+"#
+);
 
 pub const RUN_EXECUTION_FIELDS: &str = r#"
     fragment RunExecutionFields on TaskRunLogHistoryExecution {

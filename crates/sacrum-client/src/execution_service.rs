@@ -16,11 +16,11 @@ use crate::daemon_service::lacks_field;
 use crate::error::SacrumClientResult;
 use crate::queries::artifacts::{ARTIFACT_FIELDS, GET_ARTIFACT_BY_LOGICAL_NAME};
 use crate::queries::executions::{
-    ACTIVE_RUN, CREATE_LOG, EXECUTION_FIELDS, GET_EXECUTION, HUMAN_INPUT_DRAFT, LIST_EXECUTIONS,
-    LIST_LOGS, ORCHESTRATE_TASK, RUN_ARTIFACT_LINKS, RUN_WORKFLOW, SESSION_LOG_FIELDS,
-    SET_HUMAN_INPUT_DRAFT, STOP_ORCHESTRATOR, STOP_RUN, SUBMIT_HUMAN_INPUT_DRAFT, TASK_RUN,
-    TASK_RUN_FIELDS, TASK_RUN_HISTORY, TASK_RUN_TRACE, TASK_RUN_TRACE_FIELDS, TASK_RUNS,
-    TASK_SUBTREE_EXECUTION_SUMMARY, UPDATE_EXECUTION,
+    ACTIVE_RUN, ADMISSION_DIAGNOSIS, CREATE_LOG, EXECUTION_FIELDS, GET_EXECUTION,
+    HUMAN_INPUT_DRAFT, LIST_EXECUTIONS, LIST_LOGS, ORCHESTRATE_TASK, RUN_ARTIFACT_LINKS,
+    RUN_WORKFLOW, SESSION_LOG_FIELDS, SET_HUMAN_INPUT_DRAFT, STOP_ORCHESTRATOR, STOP_RUN,
+    SUBMIT_HUMAN_INPUT_DRAFT, TASK_RUN, TASK_RUN_FIELDS, TASK_RUN_HISTORY, TASK_RUN_TRACE,
+    TASK_RUN_TRACE_FIELDS, TASK_RUNS, TASK_SUBTREE_EXECUTION_SUMMARY, UPDATE_EXECUTION,
 };
 use vertebrae_core::{
     Artifact, ArtifactId, ProjectId, SessionLogId, StepExecutionId, TaskId, TaskRunId,
@@ -202,7 +202,9 @@ impl GraphqlClient {
         let query = with_fragments(ACTIVE_RUN, &[TASK_RUN_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
-        Ok(self.execute(&query, variables, "active_run").await?)
+        Ok(self
+            .execute_run_read(&query, variables, "active_run")
+            .await?)
     }
 
     pub async fn task_runs(&self, task_id: TaskId) -> ServiceResult<Vec<TaskRun>> {
@@ -210,7 +212,9 @@ impl GraphqlClient {
         let query = with_fragments(TASK_RUNS, &[TASK_RUN_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
-        Ok(self.execute(&query, variables, "task_runs").await?)
+        Ok(self
+            .execute_run_read(&query, variables, "task_runs")
+            .await?)
     }
 
     pub async fn task_subtree_execution_summary(
@@ -269,7 +273,7 @@ impl GraphqlClient {
         }
 
         Ok(self
-            .execute_with_run_owner(
+            .execute_run_read(
                 TASK_RUN_HISTORY,
                 serde_json::Value::Object(variables),
                 "project_run_history",
@@ -277,23 +281,32 @@ impl GraphqlClient {
             .await?)
     }
 
-    /// Read runs with their owner, or without it from a Sacrum that predates
-    /// placement, whose runs have none.
-    async fn execute_with_run_owner<T: DeserializeOwned>(
+    /// Read runs, leaving out what this Sacrum does not know about them yet.
+    pub(crate) async fn execute_run_read<T: DeserializeOwned>(
         &self,
         query: &str,
         variables: serde_json::Value,
         field: &str,
     ) -> SacrumClientResult<T> {
-        match self.execute(query, variables.clone(), field).await {
-            Err(error) if lacks_field(&error, "actual_location_id") => {
-                let query = query
-                    .replace("actual_location_id", "")
-                    .replace("actual_daemon_id", "");
-                self.execute(&query, variables, field).await
-            }
-            result => result,
+        let error = match self.execute(query, variables.clone(), field).await {
+            Err(error) => error,
+            answer => return answer,
+        };
+
+        let mut supported = query.to_owned();
+        if lacks_field(&error, "actual_location_id") {
+            supported = supported
+                .replace("actual_location_id", "")
+                .replace("actual_daemon_id", "");
         }
+        if lacks_field(&error, "admission_diagnosis") {
+            supported = supported.replace(ADMISSION_DIAGNOSIS, "");
+        }
+        if supported == query {
+            return Err(error);
+        }
+
+        self.execute(&supported, variables, field).await
     }
 
     pub async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>> {
@@ -301,7 +314,7 @@ impl GraphqlClient {
         let query = with_fragments(TASK_RUN, &[TASK_RUN_FIELDS]);
         let variables = json!({ "id": task_run_id });
 
-        Ok(self.execute(&query, variables, "task_run").await?)
+        Ok(self.execute_run_read(&query, variables, "task_run").await?)
     }
 
     pub async fn run_log_page(
@@ -310,7 +323,7 @@ impl GraphqlClient {
         before: Option<String>,
     ) -> ServiceResult<vertebrae_core::execution_service::RunLogPage> {
         let mut page: vertebrae_core::execution_service::RunLogPage = self
-            .execute_with_run_owner(
+            .execute_run_read(
                 crate::queries::executions::RUN_LOG_PAGE,
                 json!({ "run": run, "before": before }),
                 "task_run_log_history",
@@ -575,7 +588,7 @@ impl GraphqlClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vertebrae_core::models::{Level, StepConfig, TaskRunStatus};
+    use vertebrae_core::models::{AdmissionCategory, Level, StepConfig, TaskRunStatus};
     use vertebrae_core::{Id, fixture_id as fid};
 
     #[test]
@@ -1437,6 +1450,133 @@ mod tests {
             request.body_json::<serde_json::Value>().unwrap()["variables"].clone()
         };
         assert_eq!(variables(refused), variables(answered));
+    }
+
+    /// Every read of a run, by the root field it asks for.
+    async fn read_run(client: &GraphqlClient, field: &str) -> TaskRun {
+        let run = Id::fixture("run");
+        let task = Id::fixture("task");
+        match field {
+            "active_run" => client.active_run(task).await.unwrap().unwrap(),
+            "task_runs" => client.task_runs(task).await.unwrap().remove(0),
+            "task_run" => client.task_run(run).await.unwrap().unwrap(),
+            "project_run_history" => {
+                client
+                    .task_run_history(TaskRunHistoryQuery::default())
+                    .await
+                    .unwrap()
+                    .entries
+                    .remove(0)
+                    .task_run
+            }
+            "task_run_log_history" => client.run_log_page(run, None).await.unwrap().task_run,
+            "task_run_timeline" => client
+                .run_tree_page(Id::fixture("proj"), run, None)
+                .await
+                .unwrap()
+                .runs
+                .remove(0),
+            "task_run_executions" => client.run_executions_page(run, None).await.unwrap().run,
+            other => panic!("no read for {other}"),
+        }
+    }
+
+    /// Each Sacrum refuses the fields it lacks all at once, as Absinthe does.
+    #[tokio::test]
+    async fn runs_say_why_they_wait_as_far_as_sacrum_knows() {
+        const FIELDS: [&str; 3] = [
+            "actual_location_id",
+            "actual_daemon_id",
+            "admission_diagnosis",
+        ];
+        let conflict = json!({
+            "code": "child_daemon_conflict", "category": "OWNER_CONFLICT",
+            "assigned_daemon_id": fid("omarchy"), "assigned_location_id": null,
+            "expected_daemon_id": fid("mac"), "expected_location_id": null,
+            "pinned_location_id": null, "blocker_task_ids": [],
+            "next_action": "Move its workspace", "automatic_retry": false,
+            "recorded_at": "2027-01-02T10:00:00Z",
+        });
+        // Owners came first, so no Sacrum has diagnoses without them.
+        for (supported, diagnosis) in [
+            (0, json!(null)),
+            (2, json!(null)),
+            (3, json!(null)),
+            (3, conflict),
+        ] {
+            for field in [
+                "active_run",
+                "task_runs",
+                "task_run",
+                "project_run_history",
+                "task_run_log_history",
+                "task_run_timeline",
+                "task_run_executions",
+            ] {
+                let mut row = json!({
+                    "id": fid("run"), "task_id": fid("task"), "project_id": fid("proj"),
+                    "status": "queued", "latest_step_execution_id": null,
+                });
+                if supported == 3 {
+                    row["admission_diagnosis"] = diagnosis.clone();
+                }
+                let page = json!({
+                    "task_run": row, "entries": [], "has_more": false, "next_cursor": null,
+                });
+                let data = match field {
+                    "active_run" | "task_run" => row,
+                    "task_runs" => json!([row]),
+                    "project_run_history" => json!({
+                        "has_more": false, "hidden_completed_count": 0, "entries": [{
+                            "task_run": row,
+                            "task": { "id": fid("task"), "title": "Ship", "level": "ticket" },
+                        }],
+                    }),
+                    "task_run_timeline" => {
+                        json!({ "entries": [row], "has_more": false, "next_cursor": null })
+                    }
+                    _ => page,
+                };
+                let server = MockServer::start().await;
+                Mock::given(method("POST"))
+                    .respond_with(move |request: &wiremock::Request| {
+                        let body: serde_json::Value = request.body_json().unwrap();
+                        let query = body["query"].as_str().unwrap();
+                        let errors: Vec<_> = FIELDS[supported..]
+                            .iter()
+                            .filter(|name| query.contains(**name))
+                            .map(|name| {
+                                json!({ "message":
+                                    format!(r#"Cannot query field "{name}" on type "TaskRun"."#) })
+                            })
+                            .collect();
+                        let answer = if errors.is_empty() {
+                            json!({ "data": { field: data } })
+                        } else {
+                            json!({ "errors": errors })
+                        };
+                        ResponseTemplate::new(200).set_body_json(answer)
+                    })
+                    .mount(&server)
+                    .await;
+
+                let run = read_run(&create_wiremock_service(&server.uri()), field).await;
+
+                assert_eq!(run.latest_step_execution_id, None);
+                let seen = run
+                    .admission_diagnosis
+                    .map(|known| known.map(|why| (why.category, why.expected_daemon_id)));
+                let expected = (supported == 3).then(|| {
+                    diagnosis.is_object().then(|| {
+                        (
+                            AdmissionCategory::OwnerConflict,
+                            Some(Id::<()>::fixture("mac").into()),
+                        )
+                    })
+                });
+                assert_eq!(seen, expected, "{field} with {supported} fields");
+            }
+        }
     }
 
     #[tokio::test]

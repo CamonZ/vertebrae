@@ -519,6 +519,24 @@ change placements through `task_placement.rs`; the GUI does so with the local se
 `place_tasks`. A bulk change is one Sacrum update per task, with one outcome
 each.
 
+What work needs from a machine, and what machines reported, goes through
+`crates/sacrum-client/src/placement_policy.rs`: declared repositories with the state of
+each at every location, project policies and ticket additions, and the tools and services
+that daemons checked. Sacrum validates policies and combines them. The local server offers
+the same as `get_project_placement`, `set_project_placement_policy`,
+`get_task_placement_policy`, `set_task_placement_additions`, `change_project_repository`
+and `list_capability_evidence`. Two errors tell clients to disable their controls:
+
+- `placement_policy_unsupported`: this Sacrum predates policies. It refuses the whole
+  request, so nothing is saved. Locations and checkouts keep working.
+- `policy_version_unsupported`: the stored policy has a newer format than this client
+  knows. It is never shown as an empty policy, which saving would then overwrite.
+
+`TaskRun.admission_diagnosis` says why a run could not start, even before its first step
+execution. Null means that nothing stands in its way. It is absent when unknown, as in
+live events and from a Sacrum without diagnoses; reading the run again gets it. Branch on
+its `category`, since codes are an open set.
+
 A task's changes and conversations can be read from the location that holds it.
 The asking daemon handles `read_remote_workspace` by opening a user socket and
 sending `read` on Sacrum's `workspace_read:<id>` channel. Sacrum authorizes it and
