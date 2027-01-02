@@ -448,7 +448,8 @@ impl State {
             "checkout_report" => self.report(core, payload),
             "inventory_open" => Ok(self.open_inventory(core)),
             "checkout_inventory" => self.take_inventory(core, payload),
-            "heartbeat" => {
+            // Evidence comes whenever checks are done, and proves no beat.
+            "heartbeat" if payload.get("evidence").is_none() => {
                 self.heartbeats += 1;
                 Ok(json!({"accepted": true}))
             }

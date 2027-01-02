@@ -5,6 +5,7 @@ pub mod config;
 mod connection;
 mod discovery;
 pub mod enrollment;
+pub mod evidence;
 mod git;
 mod harness_sinks;
 pub mod helpers;

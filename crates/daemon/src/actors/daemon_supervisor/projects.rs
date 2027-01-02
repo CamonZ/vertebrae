@@ -12,6 +12,7 @@ use std::sync::Arc;
 use ractor::{Actor, ActorCell, ActorRef};
 use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
+use super::evidence;
 use super::freshness::{self, CheckoutFreshness};
 use super::{ConnectionPhase, DaemonEvent, DaemonMessage, DaemonState};
 use crate::actors::project_supervisor::{ProjectConfig, ProjectMessage, ProjectSupervisor};
@@ -231,7 +232,10 @@ pub(super) fn handle_reply(
     state.memberships = MembershipFetch::Idle;
     if accepted {
         match parse_memberships(response) {
-            Ok(memberships) => observe_checkouts(memberships, myself, state),
+            Ok(memberships) => {
+                evidence::check(&memberships, myself, state);
+                observe_checkouts(memberships, myself, state);
+            }
             Err(error) => tracing::warn!(%error, "Project memberships not understood"),
         }
     } else if response["reason"] == "unsupported_operation" {
@@ -283,7 +287,7 @@ fn observe_checkout(
     });
 }
 
-fn current_root(project_id: &str, state: &DaemonState) -> Option<PathBuf> {
+pub(super) fn current_root(project_id: &str, state: &DaemonState) -> Option<PathBuf> {
     state.projects.get(project_id)?.root.clone()
 }
 

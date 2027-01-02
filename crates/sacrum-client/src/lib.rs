@@ -12,6 +12,7 @@ macro_rules! in_memory {
 
 pub mod artifact_service;
 pub mod capabilities;
+pub mod capability_checks;
 pub mod client;
 pub mod config;
 pub mod daemon_service;
@@ -31,6 +32,7 @@ pub mod task_service;
 pub mod workflow_service;
 
 pub use capabilities::CapabilityReport;
+pub use capability_checks::{CapabilityCheck, CapabilityChecks, CheckedKind};
 pub use client::{DaemonCredentialRecovery, GraphqlClient, SharedBearerToken, with_fragments};
 pub use config::{
     GlobalSacrumSection, ObservabilityConfig, ObservabilityLevel, ObservabilityProtocol,

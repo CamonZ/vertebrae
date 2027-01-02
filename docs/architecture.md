@@ -606,6 +606,39 @@ The memory a running step uses counts twice, in the sample and in its
 reservation. The daemon cannot tell it from other use, so less work starts in
 parallel than could fit. Steps without requests reserve nothing.
 
+### Tools and services
+
+`capabilities.tools` in a report only says which executables exist. Project policies need
+more, so `crates/daemon/src/evidence.rs` runs checks in the background and sends their
+results as `evidence`: a name, whether it is `ready`, `unavailable` or `unknown`, and a
+version if it is a plain number. Paths, commands and output never leave the daemon.
+
+| Kind | Names | Ready when |
+|---|---|---|
+| Tools, also per checkout | `rust`, `cargo`, `forge`, `elixir`, `otp`, `node`, `bun`, `python3` | The program prints its version |
+| Tools | `git`, `gh`, `xcode`, `docker`, `podman`, `psql`, `nats`, `nats-server` | The program prints its version |
+| Services | `docker`, `podman` | The client reaches its engine |
+| Services | `postgresql` | `pg_isready` succeeds. The version needs a login without a prompt |
+| Services | `timescaledb` | The server has the extension and preloaded it, which needs such a login too |
+| Services | `nats` | A server on `localhost:4222` introduces itself |
+
+- PostgreSQL is looked for where `libpq` does, such as in `PGHOST`. Anything else needs a
+  [check of the owner](SACRUM_CONFIG.md#fields), which can also replace one of these.
+- What is not installed is left out.
+- Toolchain managers decide by directory, so those tools run in every checkout too. A
+  project gets its own entry when the result differs from the machine's. Nothing is
+  installed for that: a pinned toolchain that is missing is `unavailable`. Tools use the
+  environment of the daemon, where `RUSTUP_TOOLCHAIN` overrides every project.
+- A check has five seconds and is killed after that, with all it started. Six run at a time.
+- Results of services are renewed with each heartbeat and those of tools every five
+  minutes. Older ones soon count as `unknown`, and Sacrum forgets them after 90 seconds
+  without news.
+- Only projects with a membership at this location are named. Sacrum refuses a message that
+  names any other, and for the same reason evidence has a message of its own: liveness,
+  providers and resources never depend on it.
+- Sacrum accepts 128 entries. Beyond that the daemon leaves out whole capabilities, those
+  with the most entries first, and logs which.
+
 ## GUI (`crates/gui`)
 
 Tauri 2 + React 19 desktop application.

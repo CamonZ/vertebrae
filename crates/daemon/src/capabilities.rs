@@ -15,7 +15,7 @@ use std::{
 use vertebrae_core::{ProviderId, ProviderProfile, StepHarness};
 use vertebrae_harness::{AcpLaunch, HarnessFactoryConfig, ResolvedProvider};
 use vertebrae_installer::{ClaudePluginDirResolution, is_executable_file};
-use vertebrae_sacrum_client::ResourceLimits;
+use vertebrae_sacrum_client::{CapabilityChecks, ResourceLimits};
 
 use crate::helpers::{ProviderBinaries, ProviderDiscoveryDiagnostics};
 use crate::host_platform::HostPlatform;
@@ -46,6 +46,8 @@ pub struct DaemonCapabilities {
     pub provider_config_path: Option<PathBuf>,
     /// `None` while `config.toml` cannot be read.
     pub resource_limits: Option<ResourceLimits>,
+    /// The owner's own checks; `None` while `config.toml` cannot be read.
+    pub capability_checks: Option<CapabilityChecks>,
 }
 
 impl fmt::Debug for DaemonCapabilities {
@@ -126,6 +128,7 @@ impl DaemonCapabilities {
             provider_profiles: BTreeMap::new(),
             provider_config_path: None,
             resource_limits: Some(ResourceLimits::default()),
+            capability_checks: Some(CapabilityChecks::default()),
         }
     }
 
@@ -194,6 +197,7 @@ impl DaemonCapabilities {
         current.typesafe_url = factory.typesafe.url;
         current.provider_profiles = config.providers.clone();
         current.resource_limits = Some(config.resource_limits.clone());
+        current.capability_checks = Some(config.capability_checks.clone());
         if let Some(capability) = current.harnesses.get_mut(&StepHarness::Typesafe) {
             capability.discovery_diagnostic = None;
         }
