@@ -60,7 +60,7 @@ impl HostPlatform {
             REQUIRED_TOOL.to_owned(),
             self.has_tool(REQUIRED_TOOL, search_path),
         );
-        if self.has_developer_tool("xcodebuild") {
+        if self.developer_tool("xcodebuild").is_some() {
             tools.insert("xcode".to_owned(), true);
         }
 
@@ -68,27 +68,33 @@ impl HostPlatform {
     }
 
     fn has_tool(&self, name: &str, search_path: &str) -> bool {
-        let Some(executable) = find_in_search_path(name, OsStr::new(search_path)) else {
-            return false;
-        };
+        self.executable(name, search_path).is_some()
+    }
+
+    /// What runs as `name` in `search_path`. Running one of the stand-ins of
+    /// macOS can open an installer, so those are not returned.
+    pub(crate) fn executable(&self, name: &str, search_path: &str) -> Option<PathBuf> {
+        let executable = find_in_search_path(name, OsStr::new(search_path))?;
         let is_shim = matches!(self, Self::MacOs { .. })
             && MACOS_SHIMS.contains(&name)
             && executable.parent() == Some(Path::new(MACOS_SHIM_DIR));
 
-        !is_shim || self.has_developer_tool(name)
+        (!is_shim || self.developer_tool(name).is_some()).then_some(executable)
     }
 
-    fn has_developer_tool(&self, name: &str) -> bool {
+    /// A program of the active developer directory of macOS.
+    pub(crate) fn developer_tool(&self, name: &str) -> Option<PathBuf> {
         let Self::MacOs { developer_dirs } = self else {
-            return false;
+            return None;
         };
 
         // A dangling selection still counts as the active one: `xcrun` fails
         // on it instead of trying the next directory.
-        developer_dirs
+        let active = developer_dirs
             .iter()
-            .find(|dir| dir.symlink_metadata().is_ok())
-            .is_some_and(|active| is_executable_file(&active.join("usr/bin").join(name)))
+            .find(|dir| dir.symlink_metadata().is_ok())?;
+        let tool = active.join("usr/bin").join(name);
+        is_executable_file(&tool).then_some(tool)
     }
 }
 

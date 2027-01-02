@@ -21,6 +21,7 @@ use crate::capabilities::SharedDaemonCapabilities;
 use crate::checkouts::{Membership, Observation};
 use crate::config::{ConfigError, DaemonIdentity, ProjectEntry};
 use crate::connection::{INITIAL_RECONNECT_DELAY, MAX_RECONNECT_DELAY, next_backoff, reconnect};
+use crate::evidence::CapabilityMonitor;
 use crate::host::WorkflowHostEvent;
 use crate::integration::{Freshness, IntegrationBranches};
 pub use crate::phoenix::ChannelAction;
@@ -40,11 +41,13 @@ use crate::workspace_reads::{WORKSPACE_READ_VERSION, WorkspaceReadAnswer, Worksp
 use crate::workspaces::Workspaces;
 
 mod discovery;
+mod evidence;
 mod freshness;
 mod projects;
 mod reads;
 
 use discovery::CheckoutDiscovery;
+use evidence::CapabilityEvidence;
 use freshness::FreshnessObservations;
 use projects::{
     CheckoutObservations, LocalProject, MembershipFetch, forget_project, handle_reply,
@@ -284,6 +287,8 @@ pub struct DaemonConfig {
     pub integration: Arc<IntegrationBranches>,
     /// Where discovered checkouts are kept; without it none are looked for.
     pub registry: Option<ProjectRegistry>,
+    /// Checks tools and services; without it none are run.
+    pub evidence: Option<Arc<CapabilityMonitor>>,
 }
 
 /// Reads the projects mapped to a checkout on this machine.
@@ -309,6 +314,7 @@ impl DaemonConfig {
             resources: Arc::default(),
             integration: Arc::default(),
             registry: None,
+            evidence: None,
         }
     }
 
@@ -391,6 +397,8 @@ pub enum DaemonMessage {
         id: uuid::Uuid,
         answer: Box<WorkspaceReadAnswer>,
     },
+    /// The tools and services were checked again.
+    PublishEvidence,
     ConnectionLost,
     Reconnected(Box<PhoenixSocket>),
     ReconnectFailed(String),
@@ -483,6 +491,7 @@ pub struct DaemonState {
     checkouts: CheckoutObservations,
     discovery: CheckoutDiscovery,
     freshness: FreshnessObservations,
+    evidence: CapabilityEvidence,
     reads: PendingReads,
     reader_handle: Option<tokio::task::JoinHandle<()>>,
     reconnect_handle: Option<tokio::task::JoinHandle<()>>,
@@ -554,6 +563,7 @@ impl Actor for DaemonSupervisor {
             memberships: MembershipFetch::default(),
             checkouts: CheckoutObservations::default(),
             discovery: CheckoutDiscovery::default(),
+            evidence: CapabilityEvidence::default(),
             reads: PendingReads::default(),
             reader_handle: Some(reader_handle),
             reconnect_handle: None,
@@ -600,6 +610,7 @@ impl Actor for DaemonSupervisor {
                 freshness::keep(&project_id, root, *freshness, &myself, state);
                 None
             }
+            DaemonMessage::PublishEvidence => evidence::publish(state).await,
             DaemonMessage::WorkspaceRead { id, answer } => finish_read(id, &answer, state).await,
             DaemonMessage::Reconnected(new_socket) => {
                 self.handle_reconnected(*new_socket, &myself, state).await?;
@@ -733,6 +744,7 @@ fn map_simple_daemon_event(msg: DaemonMessage, state: &mut DaemonState) -> Optio
         DaemonMessage::CheckoutObserved { .. }
         | DaemonMessage::CheckoutsDiscovered(_)
         | DaemonMessage::FreshnessObserved { .. }
+        | DaemonMessage::PublishEvidence
         | DaemonMessage::WorkspaceRead { .. }
         | DaemonMessage::ChannelMessage(_)
         | DaemonMessage::Reconnected(_)
@@ -1052,10 +1064,11 @@ impl DaemonSupervisor {
         match state.config.capabilities.latest_provider_metadata().await {
             Ok(capabilities) => state.config.capabilities = Arc::new(capabilities),
             Err(error) => {
-                tracing::warn!(%error, "Provider configuration unavailable; not advertising custom providers or resources");
+                tracing::warn!(%error, "Provider configuration unavailable; not advertising custom providers, resources or checked capabilities");
                 let mut unavailable = (*state.config.capabilities).clone();
                 unavailable.provider_profiles.clear();
                 unavailable.resource_limits = None;
+                unavailable.capability_checks = None;
                 state.config.capabilities = Arc::new(unavailable);
             }
         }

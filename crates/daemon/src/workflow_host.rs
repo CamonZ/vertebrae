@@ -13,6 +13,7 @@ use vertebrae_project_registry::ProjectRegistry;
 use crate::actors::{DaemonConfig, DaemonMessage, DaemonSupervisor, ProjectLoader};
 use crate::capabilities::SharedDaemonCapabilities;
 use crate::config::{ConfigError, DaemonIdentity, EnrollmentStatus};
+use crate::evidence::CapabilityMonitor;
 use crate::host::{DaemonHost, WorkflowHostEvent};
 use crate::renewal::{
     CredentialStatus, RENEWAL_LEAD, ReenrollmentReason, ReenrollmentSignal, credential_status,
@@ -48,7 +49,11 @@ impl WorkflowHostHooks {
             }),
             customize_config: Some({
                 let registry = projects.clone();
-                Arc::new(move |config| config.registry = Some(registry.clone()))
+                let evidence = Arc::<CapabilityMonitor>::default();
+                Arc::new(move |config| {
+                    config.registry = Some(registry.clone());
+                    config.evidence = Some(Arc::clone(&evidence));
+                })
             }),
             load_projects: Arc::new(move || crate::load_projects(&projects)),
             capabilities,

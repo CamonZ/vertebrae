@@ -631,6 +631,7 @@ mod tests {
             providers: Default::default(),
             observability: Default::default(),
             resource_limits: Default::default(),
+            capability_checks: Default::default(),
             decision_model: Default::default(),
             source_revision: None,
         }

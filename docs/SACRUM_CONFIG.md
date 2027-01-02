@@ -25,6 +25,11 @@ memory_mib = 16384
 disk_mib = 102400
 accelerators = { cuda = 1 }
 
+[[capability_checks]]
+kind = "service"
+name = "redis"
+command = ["redis-cli", "ping"]
+
 [providers.openrouter]
 harness = "claude"
 base_url = "https://openrouter.ai/api"
@@ -70,6 +75,38 @@ requests resources. See [Architecture](architecture.md#resources).
 - **cpu_cores**: Logical cores
 - **memory_mib**, **disk_mib**: MiB of memory and of free disk space
 - **accelerators**: Devices by kind. Only `cuda` is detected.
+
+`[[capability_checks]]`
+
+Commands that tell whether a tool or service works here, for what the daemon does not
+[check itself](architecture.md#tools-and-services). Project policies can then require it by
+name. Only this file can name a command; Sacrum and repositories cannot. It runs as you,
+unsandboxed, with the daemon's environment and the login shell's `PATH`.
+
+- **kind** (required): `tool` or `service`
+- **name** (required): Up to 64 lowercase letters, digits, dots, dashes, underscores and
+  plus signs. Names that look like credentials are refused.
+- **command** (required): The program and its arguments, without a shell. The program is a
+  name on the `PATH` or an absolute path.
+- **project_id** (optional): Runs in this project's checkout and counts only for that
+  project. Otherwise the command runs in your home directory and counts for all projects.
+- **timeout_seconds** (optional): 1 to 10, by default 5
+- **cache_seconds** (optional): 20 to 300, by default 60. How long a result is used before
+  the command runs again, with the next heartbeat.
+
+| Outcome | Reported |
+|---|---|
+| Exit code 0 | `ready` |
+| Another exit code | `unavailable` |
+| Too slow, killed or not startable | `unknown` |
+
+If the command prints nothing but a version such as `7.4.1`, that is reported too. Other
+output is dropped, also from the log. Processes it leaves in its process group are killed.
+
+A check replaces the built-in one of the same kind and name, in its project or everywhere.
+There can be 32, each of another name, kind or project. The daemon reads the section again
+with each heartbeat. An invalid entry makes the whole file invalid, and while it is, the
+daemon reports no tools or services, so that earlier reports expire.
 
 `[decision_model]`
 

@@ -433,6 +433,7 @@ pub(super) fn sample_daemon_config() -> DaemonConfig {
             typesafe_url: None,
             provider_config_path: None,
             resource_limits: Some(Default::default()),
+            capability_checks: Some(Default::default()),
             provider_profiles: Default::default(),
         }),
     )
