@@ -26,7 +26,8 @@ use crate::error::SacrumClientError;
 use crate::project_locations::{CheckoutRow, DaemonRow, Standing};
 use crate::queries::project_locations::CHECKOUT_FIELDS;
 use crate::queries::task_placement::{
-    PLACE_TASK, PLACEMENT_DECISION_FIELDS, PLACEMENT_HOSTS, TASK_PLACEMENT_FIELDS,
+    PLACE_TASK, PLACEMENT_DECISION_FIELDS, PLACEMENT_DECISION_WITHOUT_STEPS_FIELDS,
+    PLACEMENT_HOSTS, TASK_PLACEMENT_FIELDS,
 };
 use crate::resources::PlacementRequest;
 
@@ -62,6 +63,11 @@ pub enum Obstacle {
     Draining,
     MissingCapability {
         requirement: String,
+    },
+    /// The location does not offer the provider, harness or model that these
+    /// workflow steps need.
+    CannotLaunch {
+        steps: Vec<BlockingStep>,
     },
     /// What the location lacks of the project's requirements and the ticket's
     /// additions, as Sacrum puts it, with what it found instead.
@@ -292,6 +298,9 @@ impl HostRow {
                 .into_iter()
                 .map(|requirement| Obstacle::MissingCapability { requirement })
                 .collect(),
+            PlacementReason::MissingExecutionProfile => vec![Obstacle::CannotLaunch {
+                steps: decision.blocking_steps.clone(),
+            }],
             // Nothing in particular is missing when it does not say what it has.
             PlacementReason::MissingCapability | PlacementReason::LocationDegraded => {
                 vec![Obstacle::Degraded]
@@ -565,32 +574,39 @@ impl GraphqlClient {
             );
             variables.insert(format!("id{index}"), json!(id));
         }
-        let query = with_fragments(
-            &format!("query TaskPlacements({parameters}) {{ {PLACEMENT_HOSTS} {roots} }}"),
-            &[
-                TASK_PLACEMENT_FIELDS,
-                CHECKOUT_FIELDS,
-                PLACEMENT_DECISION_FIELDS,
-            ],
-        );
+        let query = |decision_fields| {
+            with_fragments(
+                &format!("query TaskPlacements({parameters}) {{ {PLACEMENT_HOSTS} {roots} }}"),
+                &[TASK_PLACEMENT_FIELDS, CHECKOUT_FIELDS, decision_fields],
+            )
+        };
+        let variables = Value::Object(variables);
 
-        self.execute_compound(&query, Value::Object(variables))
-            .await
-            .map_err(|error| {
-                let predates_placement = [
-                    "location_id",
-                    "pinned_location_id",
-                    "placement_decisions",
-                    "availability",
-                ]
-                .into_iter()
-                .any(|field| lacks_field(&error, field));
-                if predates_placement {
-                    DaemonServiceError::LocationsUnsupported
-                } else {
-                    map_client_error(error, DaemonTransport::Read)
-                }
-            })
+        let mut response = self
+            .execute_compound(&query(PLACEMENT_DECISION_FIELDS), variables.clone())
+            .await;
+        if let Err(error) = &response
+            && lacks_field(error, "blocking_steps")
+        {
+            let query = query(PLACEMENT_DECISION_WITHOUT_STEPS_FIELDS);
+            response = self.execute_compound(&query, variables).await;
+        }
+
+        response.map_err(|error| {
+            let predates_placement = [
+                "location_id",
+                "pinned_location_id",
+                "placement_decisions",
+                "availability",
+            ]
+            .into_iter()
+            .any(|field| lacks_field(&error, field));
+            if predates_placement {
+                DaemonServiceError::LocationsUnsupported
+            } else {
+                map_client_error(error, DaemonTransport::Read)
+            }
+        })
     }
 
     /// Apply one change to each task on its own, so that a refusal for one
@@ -668,7 +684,10 @@ mod preview;
 mod tests;
 
 use explanation::DecisionRow;
-pub use explanation::{ExcludedLocation, PlacementDecision, PlacementExplanation, PlacementReason};
+pub use explanation::{
+    BlockingStep, ExcludedLocation, LaunchProblem, PlacementDecision, PlacementExplanation,
+    PlacementReason,
+};
 pub use preview::{
     MachinePreview, PreviewWarning, RequirementsDraft, RequirementsPreview, RequirementsSaved,
 };

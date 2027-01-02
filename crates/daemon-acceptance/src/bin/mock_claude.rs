@@ -48,6 +48,16 @@ use daemon_acceptance::{
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
+    // The daemon asks this between steps, so it is not a captured launch.
+    if args.get(1).is_some_and(|arg| arg == "auth") {
+        if args.iter().any(|arg| arg == "--help") {
+            println!("Usage: claude auth status [options]");
+        } else {
+            println!(r#"{{"loggedIn": true}}"#);
+        }
+        return ExitCode::from(0);
+    }
+
     if let Some(dir) = std::env::var_os("MOCK_CAPTURE_DIR") {
         capture_invocation(Path::new(&dir), &args, true);
     }

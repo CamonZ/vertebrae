@@ -2513,7 +2513,16 @@ export type RequestedPlacement = { kind: "automatic" } | { kind: "pinned"; locat
 /**
  * Why a task cannot start at a location now.
  */
-export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "project_undecided" } | { kind: "checkout_missing" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "requirements_unmet"; unmet: string[] } | { kind: "degraded" } | { kind: "saturated" } | { kind: "resources_unknown"; resources: string[] } | { kind: "insufficient_resources"; resources: string[] } | { kind: "other"; reason: string }
+export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "project_undecided" } | { kind: "checkout_missing" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "cannot_launch"; steps: BlockingStep[] } | { kind: "requirements_unmet"; unmet: string[] } | { kind: "degraded" } | { kind: "saturated" } | { kind: "resources_unknown"; resources: string[] } | { kind: "insufficient_resources"; resources: string[] } | { kind: "other"; reason: string }
+/**
+ * What a location's last report says against launching a step.
+ */
+export type LaunchProblem = "missing" | "unavailable" | "unknown" | "stale" | "operation_unsupported" | "model_unsupported" | "unrecognized"
+/**
+ * A workflow step that a location cannot launch. `task_id` is the placed task or
+ * a child that shares its location.
+ */
+export type BlockingStep = { task_id: string; workflow_id: string; workflow_name: string | null; step_id: string; step_name: string | null; operation: string; harness: string | null; provider: string | null; model: string | null; problem: LaunchProblem }
 /**
  * `location_id` is null for a daemon without a location, which no task can be
  * pinned to. `considered` is false when a pin, a workspace or the project rules

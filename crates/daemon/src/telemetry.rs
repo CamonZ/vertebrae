@@ -13,6 +13,7 @@ use vertebrae_core::StepHarness;
 pub use vertebrae_sacrum_client::CapabilityReport;
 
 use crate::capabilities::DaemonCapabilities;
+use crate::inference::InferenceReport;
 use crate::resources::ResourceReport;
 
 pub const REPORT_VERSION: u8 = 1;
@@ -39,6 +40,7 @@ pub struct DaemonReport {
     pub capabilities: CapabilityReport,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resources: Option<ResourceReport>,
+    pub inference: InferenceReport,
 }
 
 impl DaemonReport {
@@ -60,6 +62,7 @@ impl DaemonReport {
             started_at: Some(started_at.to_rfc3339()),
             capabilities: capability_report(capabilities),
             resources,
+            inference: capabilities.inference_report(),
         }
     }
 
@@ -67,13 +70,14 @@ impl DaemonReport {
         serde_json::to_value(self)
     }
 
-    /// Sacrum forgets resources 90 seconds after the last message that had
-    /// them, so each heartbeat repeats them. An empty one only proves liveness.
+    /// Sacrum forgets both 90 seconds after the last message that had them, so
+    /// each heartbeat repeats them.
     pub fn heartbeat_payload(&self) -> Value {
-        match &self.resources {
-            Some(resources) => serde_json::json!({ "resources": resources }),
-            None => serde_json::json!({}),
+        let mut payload = serde_json::json!({ "inference": self.inference });
+        if let Some(resources) = &self.resources {
+            payload["resources"] = serde_json::json!(resources);
         }
+        payload
     }
 }
 
@@ -99,8 +103,11 @@ pub(crate) fn capability_report(capabilities: &DaemonCapabilities) -> Capability
         harnesses.insert("typesafe".into(), true);
     }
     // Custom providers are advertised by ID only; endpoints and credentials
-    // never leave the daemon.
+    // never leave the daemon. A profile with a built-in ID is never launched.
     for (id, profile) in &capabilities.provider_profiles {
+        if id.is_builtin() {
+            continue;
+        }
         let available = capabilities.custom_provider_available(id, profile);
         providers.insert(id.to_string(), available);
         if profile.harness == StepHarness::Acp {
@@ -181,6 +188,7 @@ mod tests {
             provider_config_path: None,
             resource_limits: Some(Default::default()),
             capability_checks: Some(Default::default()),
+            logins: Default::default(),
             provider_profiles: Default::default(),
         }
     }
@@ -221,6 +229,18 @@ mod tests {
                     "providers": {"anthropic": true, "openai": false, "typesafe": true},
                     "harnesses": {"claude_code": true, "codex": false, "typesafe": true},
                 },
+                "inference": {
+                    "version": 1,
+                    "ttl_seconds": 90,
+                    "entries": [
+                        {"provider": "anthropic", "harness": "claude", "status": "unknown",
+                         "operations": ["llm_inference"]},
+                        {"provider": "openai", "harness": "codex", "status": "unavailable",
+                         "operations": ["llm_inference"]},
+                        {"provider": "typesafe", "harness": "typesafe", "status": "ready",
+                         "operations": ["structured_inference"]},
+                    ],
+                },
             })
         );
     }
@@ -254,6 +274,21 @@ mod tests {
         for private in ["provider-secret", "secret-endpoint", "VTB_TEST"] {
             assert!(!payload.to_string().contains(private), "{private}");
         }
+    }
+
+    #[test]
+    fn a_profile_named_like_a_builtin_provider_is_not_reported() {
+        let mut caps = capabilities(Some(PRESENT), None);
+        let expected = capability_report(&caps);
+
+        for name in ["anthropic", "openai", "typesafe"] {
+            caps.provider_profiles.insert(
+                vertebrae_core::ProviderId::new(name).unwrap(),
+                vertebrae_core::ProviderProfile::new(StepHarness::Acp),
+            );
+        }
+
+        assert_eq!(capability_report(&caps), expected);
     }
 
     #[test]

@@ -696,6 +696,7 @@ mod tests {
             provider_config_path: None,
             resource_limits: Some(Default::default()),
             capability_checks: Some(Default::default()),
+            logins: Default::default(),
             provider_profiles: std::collections::BTreeMap::from([(
                 ProviderId::new("openrouter").unwrap(),
                 ProviderProfile {

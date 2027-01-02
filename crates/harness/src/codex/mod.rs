@@ -4,6 +4,7 @@ mod child_sessions;
 mod config;
 mod endpoint_cache;
 mod launcher;
+mod login;
 mod models;
 mod protocol;
 mod replay;

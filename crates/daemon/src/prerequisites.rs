@@ -37,7 +37,7 @@ pub(crate) enum UnmetPrerequisite {
     Resources(Shortage),
 }
 
-pub(crate) fn check(
+pub(crate) async fn check(
     step: &StepConfig,
     project_root: &Path,
     worktree: Option<&Path>,
@@ -56,7 +56,8 @@ pub(crate) fn check(
         resolve_provider_from_agent_config(step.harness, &step.agent_config, capabilities)
             .map_err(|error| UnmetPrerequisite::Provider(error.to_string()))?;
     capabilities
-        .check_provider(&provider)
+        .check_launch(step, &provider)
+        .await
         .map_err(UnmetPrerequisite::Provider)?;
 
     if !provider.harness().uses_local_process() {

@@ -23,6 +23,12 @@ impl StepHarness {
         !matches!(self, Self::Typesafe)
     }
 
+    /// Whether it answers `structured_inference` steps. Every other harness
+    /// runs `llm_inference` steps, and none runs both.
+    pub const fn answers_structured_inference(self) -> bool {
+        matches!(self, Self::Typesafe)
+    }
+
     pub const fn supports_workflow_tool_overrides(self) -> bool {
         matches!(self, Self::Claude | Self::Codex)
     }

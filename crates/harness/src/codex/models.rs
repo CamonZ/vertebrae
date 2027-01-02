@@ -55,7 +55,7 @@ struct CodexAppServerReasoningEffort {
 }
 
 #[derive(Default)]
-struct DiscoveryControlSink;
+pub(super) struct DiscoveryControlSink;
 
 #[async_trait]
 impl ControlSink for DiscoveryControlSink {

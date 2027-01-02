@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import type { Obstacle, RequestedPlacement, TaskPlacement } from "../../bindings";
-import { changeFrom, eligibilityOf, heldByWorktree, obstaclesAt, reportAges, sharedRequirements } from "./placement";
+import type { BlockingStep, Obstacle, RequestedPlacement, TaskPlacement } from "../../bindings";
+import { blockingStep } from "../../test/blockingStep";
+import { changeFrom, eligibilityOf, explainObstacle, heldByWorktree, launchBlockers, obstaclesAt, reportAges, sharedRequirements } from "./placement";
 
 const LOCATIONS = ["studio", "attic", "cellar"];
 const OBSTACLES: Obstacle[] = [
@@ -14,6 +15,7 @@ const OBSTACLES: Obstacle[] = [
   { kind: "draining" },
   { kind: "degraded" },
   { kind: "missing_capability", requirement: "tool:xcode" },
+  { kind: "cannot_launch", steps: [blockingStep()] },
   { kind: "saturated" },
   { kind: "resources_unknown", resources: ["memory_mib"] },
   { kind: "insufficient_resources", resources: ["memory_mib", "accelerator:cuda"] },
@@ -69,6 +71,35 @@ describe("task placement", () => {
         expect(named).toEqual((open.length > 0 ? open : closest).map(({ name }) => name));
       }
     }, { testCases: 200 });
+  });
+
+  test("an active run only reports launch problems while no location can go on", () => {
+    hegel.test((tc) => {
+      const placement = drawPlacement(tc, "task");
+      const allowed = placement.candidates.filter((each) => each.considered);
+      const held = placement.has_active_run && allowed.every(({ obstacles }) => obstacles.length > 0);
+
+      const text = launchBlockers(placement);
+
+      for (const { name, obstacles, considered } of placement.candidates) {
+        const unable = obstacles.some(({ kind }) => kind === "cannot_launch");
+        expect(text.includes(`${name} (Ticket › Implement: `)).toBe(held && considered && unable);
+      }
+    }, { testCases: 200 });
+  });
+
+  test("names each step a location cannot launch once, grouped by the reason", () => {
+    const explain = (...steps: Partial<BlockingStep>[]) =>
+      explainObstacle({ kind: "cannot_launch", steps: steps.map(blockingStep) });
+
+    expect(explain({}, { step_name: "Review" }, {}, { step_name: "Ship", problem: "model_unsupported" })).toBe(
+      "Ticket › Implement, Ticket › Review: antigravity_wf through acp is not set up there; " +
+        "Ticket › Ship: antigravity_wf through acp does not offer the model gemini-pro"
+    );
+
+    const problems = ["missing", "unavailable", "unknown", "stale", "operation_unsupported", "model_unsupported", "unrecognized"] as const;
+    expect(new Set(problems.map((problem) => explain({ problem }))).size).toBe(problems.length);
+    expect(explain()).toBe("it cannot launch some steps of the workflow");
   });
 
   test("a worktree is only left behind when asked, and only for a task it holds back", () => {

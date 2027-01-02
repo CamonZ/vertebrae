@@ -9,6 +9,7 @@ import type {
   TaskPlacement,
 } from "../../bindings";
 import { queryClient } from "../../query";
+import { blockingStep } from "../../test/blockingStep";
 import { deferred } from "../../test/deferred";
 import { chooseDropdownValue } from "../../test/dropdown";
 import { createMockTask, render } from "../../test/test-utils";
@@ -166,6 +167,19 @@ describe("TaskPlacementControl", () => {
     render(<TaskPlacementControl task={task} subtasks={[]} allTasks={[task]} />);
     expect(await screen.findByRole("link", { name: "View work" }))
       .toHaveAttribute("href", "/daemons/locations/attic/projects/project-1/tasks/VTB-1");
+  });
+
+  it.each([false, true])("names the step that waits for a provider (running: %s)", async (running) => {
+    const task = createMockTask({ id: "VTB-1" });
+    set("VTB-1", { at: "attic", running });
+    sacrum.obstacles.set("attic", [{ kind: "cannot_launch", steps: [blockingStep({ problem: "unavailable" })] }]);
+
+    render(<TaskPlacementControl task={task} subtasks={[]} allTasks={[task]} />);
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      `Cannot ${running ? "continue" : "start"} at Attic ` +
+        "(Ticket › Implement: antigravity_wf through acp is not installed, configured or signed in there)"
+    );
   });
 
   it("assigns tickets 1, 2, 5 to one location and 3, 4, 6 to another", async () => {

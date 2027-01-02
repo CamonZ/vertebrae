@@ -259,6 +259,10 @@ where
         .map_err(|error| format!("WebSocket handshake failed: {error}"))?;
     let mut turn_number = 0_u64;
 
+    // The daemon asks for the account between steps. Like the handshake ahead
+    // of it, that is no conversation, so neither is captured.
+    let mut handshake = Vec::new();
+
     while let Some(frame) = socket.next().await {
         let frame = frame.map_err(|error| format!("WebSocket read failed: {error}"))?;
         let Message::Text(text) = frame else {
@@ -266,7 +270,14 @@ where
         };
         let request: Value = serde_json::from_str(&text)
             .map_err(|error| format!("invalid JSON-RPC request {text:?}: {error}"))?;
-        capture_request(&request);
+        match request["method"].as_str() {
+            Some("initialize" | "initialized") => handshake.push(request.clone()),
+            Some("account/read") => handshake.clear(),
+            _ => {
+                handshake.drain(..).for_each(|held| capture_request(&held));
+                capture_request(&request);
+            }
+        }
 
         let Some(method) = request.get("method").and_then(Value::as_str) else {
             continue;
@@ -278,6 +289,10 @@ where
         match method {
             "initialize" => {
                 send_response(&mut socket, id, json!({"capabilities": {}})).await?;
+            }
+            "account/read" => {
+                let account = json!({"account": {"type": "apiKey"}, "requiresOpenaiAuth": true});
+                send_response(&mut socket, id, account).await?;
             }
             "thread/start" => {
                 let thread = threads.create();

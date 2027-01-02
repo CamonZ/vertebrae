@@ -45,6 +45,28 @@ pub const PLACEMENT_DECISION_FIELDS: &str = r#"
         location_id
         reason
         unmet
+        blocking_steps {
+            task_id
+            workflow_id
+            workflow_name
+            step_id
+            step_name
+            operation
+            harness
+            provider
+            model
+            problem
+        }
+    }
+"#;
+
+/// For a Sacrum that does not check what a location can launch.
+pub const PLACEMENT_DECISION_WITHOUT_STEPS_FIELDS: &str = r#"
+    fragment PlacementDecisionFields on PlacementDecision {
+        daemon_id
+        location_id
+        reason
+        unmet
     }
 "#;
 

@@ -55,6 +55,7 @@ pub(super) fn test_execute_config(
         provider_config_path: None,
         resource_limits: Some(Default::default()),
         capability_checks: Some(Default::default()),
+        logins: Arc::default(),
         provider_profiles: Default::default(),
     });
     ProjectConfig {

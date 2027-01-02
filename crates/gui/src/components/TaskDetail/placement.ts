@@ -1,4 +1,5 @@
 import type {
+  BlockingStep,
   LocationCandidate,
   Obstacle,
   PlacementChange,
@@ -30,8 +31,46 @@ const PLAIN_OBSTACLES = {
   saturated: "all its slots are taken",
 } as const;
 
+function explainProblem({ provider, harness, model, operation, problem }: BlockingStep): string {
+  const combination = [provider, harness].filter(Boolean).join(" through ");
+  switch (problem) {
+    case "missing":
+      return `${combination} is not set up there`;
+    case "unavailable":
+      return `${combination} is not installed, configured or signed in there`;
+    case "unknown":
+      return `${combination} has not confirmed there that it is signed in`;
+    case "stale":
+      return `${combination} was last reported too long ago`;
+    case "operation_unsupported":
+      return `${combination} does not run ${operation.replace(/_/g, " ")} steps`;
+    case "model_unsupported":
+      return `${combination} does not offer the model ${model ?? ""}`.trimEnd();
+    case "unrecognized":
+      return `${combination} cannot be used there`;
+  }
+}
+
+/** Steps that fail for the same reason are named together. */
+function explainSteps(steps: readonly BlockingStep[]): string {
+  if (steps.length === 0) return "it cannot launch some steps of the workflow";
+
+  const namesByProblem = new Map<string, Set<string>>();
+  for (const step of steps) {
+    const problem = explainProblem(step);
+    const names = namesByProblem.get(problem) ?? new Set();
+    names.add([step.workflow_name, step.step_name].filter(Boolean).join(" › "));
+    namesByProblem.set(problem, names);
+  }
+
+  return [...namesByProblem]
+    .map(([problem, names]) => `${[...names].join(", ")}: ${problem}`)
+    .join("; ");
+}
+
 export function explainObstacle(obstacle: Obstacle): string {
   if ("requirement" in obstacle) return `does not have ${obstacle.requirement}`;
+  if ("steps" in obstacle) return explainSteps(obstacle.steps);
   if ("unmet" in obstacle) return `does not meet ${obstacle.unmet.join(", ")}`;
   if ("reason" in obstacle) return obstacle.reason.replace(/_/g, " ");
   if (obstacle.kind === "resources_unknown") {
@@ -129,6 +168,22 @@ export function eligibilityOf(placement: TaskPlacement): Eligibility {
 
   const reasons = closestTo(considered).map(({ name, obstacles }) => `${name} (${obstacles.map(explainObstacle).join(", ")})`);
   return { state: "blocked", text: `Cannot start at ${reasons.join(" or ")}` };
+}
+
+/**
+ * Why a run that is waiting for a location, or its next step, cannot start.
+ * Empty while a location can launch what is left of the workflow.
+ */
+export function launchBlockers(placement: TaskPlacement): string {
+  if (!placement.has_active_run) return "";
+
+  const considered = consideredBy(placement);
+  if (considered.some(({ obstacles }) => obstacles.length === 0)) return "";
+
+  const reasons = considered.flatMap(({ name, obstacles }) =>
+    obstacles.filter(({ kind }) => kind === "cannot_launch").map((obstacle) => `${name} (${explainObstacle(obstacle)})`)
+  );
+  return reasons.length > 0 ? `Cannot continue at ${reasons.join(" or ")}` : "";
 }
 
 export function parseRequirements(input: string): string[] {

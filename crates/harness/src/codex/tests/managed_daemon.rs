@@ -420,3 +420,41 @@ async fn ignores_broadcasts_for_threads_the_session_does_not_own() {
     assert_eq!(declared, ["root-thread", "child-thread"]);
     session.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn login_is_read_from_the_account_without_starting_a_thread() {
+    use crate::Login;
+
+    for (answer, login) in [
+        (
+            Reply::Result(json!({"account": {"type": "chatgpt"}, "requiresOpenaiAuth": true})),
+            Login::SignedIn,
+        ),
+        (
+            Reply::Result(json!({"account": null, "requiresOpenaiAuth": true})),
+            Login::SignedOut,
+        ),
+        // The configured upstream does not use the OpenAI sign-in.
+        (
+            Reply::Result(json!({"account": null, "requiresOpenaiAuth": false})),
+            Login::SignedIn,
+        ),
+        // A release that does not know the request.
+        (Reply::Error(-32601, "method not found"), Login::Unknown),
+        (Reply::Result(json!({})), Login::Unknown),
+    ] {
+        let answer = Mutex::new(Some(answer));
+        let (url, captured) = scripted_daemon(move |_, method, _| {
+            (method == "account/read").then(|| answer.lock().unwrap().take().unwrap())
+        })
+        .await;
+
+        let runtime = runtime(url, CodexProviderConfig::default());
+
+        assert_eq!(runtime.check_login().await, login);
+        assert_eq!(
+            methods(&captured, 0),
+            ["initialize", "initialized", "account/read"]
+        );
+    }
+}

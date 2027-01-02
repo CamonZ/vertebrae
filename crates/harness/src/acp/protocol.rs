@@ -224,6 +224,12 @@ impl Drop for Process {
     }
 }
 
+const SIGNED_OUT: &str = "ACP agent requires authentication. Sign in using the agent, then retry.";
+
+pub(crate) fn is_signed_out(error: &HarnessError) -> bool {
+    matches!(error, HarnessError::Operation(message) if message == SIGNED_OUT)
+}
+
 pub(crate) fn response(mut message: Value, method: &str) -> Result<Value, HarnessError> {
     if let Some(error) = message.get("error") {
         let code = error
@@ -236,9 +242,7 @@ pub(crate) fn response(mut message: Value, method: &str) -> Result<Value, Harnes
             )));
         }
         if code == -32000 {
-            return Err(operation(
-                "ACP agent requires authentication. Sign in using the agent, then retry.",
-            ));
+            return Err(operation(SIGNED_OUT));
         }
         if code == -32002 && matches!(method, "session/load" | "session/resume" | "session/fork") {
             return Err(operation(

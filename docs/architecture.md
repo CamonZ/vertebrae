@@ -398,7 +398,7 @@ publisher after reconnect. The report contains daemon version, operating
 system, architecture, host name, startup time, and readiness booleans for tools,
 providers and harnesses. Each heartbeat rechecks them and sends a new report
 only when something changed. Reports and heartbeats also carry the machine's
-[resources](#resources).
+[resources](#resources) and [what it can launch](#what-a-location-can-launch).
 Credentials, executable paths, diagnostics, project identifiers, and the number
 of running or waiting steps are never sent. Phoenix protocol heartbeats keep the socket
 alive but do not update Sacrum daemon liveness; application heartbeats do.
@@ -418,7 +418,8 @@ run it (`crates/daemon/src/prerequisites.rs`):
 
 - every step: the task's placement requirements, when the project has
   `requireCapabilities` on. [Resource requests](#resources) come last;
-- inference steps: the provider's profile, credential variable and executable,
+- inference steps: the provider's profile, credential variable, executable, model
+  and [sign-in](#what-a-location-can-launch),
   then the assigned worktree, or the project checkout when none is assigned.
 
 A failed check fails the execution with the reason and launches nothing. If
@@ -585,6 +586,54 @@ active executions retain their owned configuration. Credential resolution holds
 a shared config-file lock until the selected key is captured, coordinating with
 atomic settings writes and retirement of old OS-store entries. Custom-provider
 readiness metadata is refreshed on the existing application heartbeat.
+
+### What a location can launch
+
+Every report and heartbeat carries `inference`: one entry for each provider and the
+harness it runs through, with its `status`, the step type it can run and the models
+of its profile. Sacrum uses it for 90 seconds and holds a step back while no location
+has a `ready` entry for its exact provider, harness and model. Another provider on the
+same harness does not count, and nothing is substituted. The join announces
+`inference_version`, without which Sacrum would treat the daemon as an older one. A
+Sacrum without this check ignores both.
+
+`DaemonCapabilities::readiness` (`crates/daemon/src/inference.rs`) decides for the
+report and, right before a launch, for the step:
+
+| `status` | Meaning |
+|---|---|
+| `ready` | Installed, configured and, where the provider has its own sign-in, signed in |
+| `unavailable` | The executable, a credential or the sign-in is missing, or the profile is invalid |
+| `unknown` | Everything is there, but the provider has not confirmed that it is signed in |
+
+`capabilities.providers` still only says that the executable or key is there.
+
+Sign-ins are asked for without a prompt or a model: `claude auth status --json`, if
+this release of Claude Code has it, `account/read` of the Codex app server, and for an
+ACP agent a session that is closed again. Claude and Codex are asked on each heartbeat.
+A signed-in agent is asked every five minutes, others each minute. A changed answer is
+reported at once. An edited profile counts as never asked. Providers with an endpoint
+or key in their profile have no sign-in to ask about.
+
+A launch refuses a missing or signed-out provider, after asking a signed-out one once
+more, and a model or step type it does not have. It lets `unknown` pass, because only
+an older Sacrum sends such a step.
+
+An entry has names only. Reasons, paths, endpoints, arguments and credentials stay on
+the machine. Some things are therefore not reported, and Sacrum holds the steps that
+need them:
+
+- provider and model names that look like an address, a path or a credential, and
+  models after the 64th of a profile;
+- a Codex step with its own `codex_model_provider` while Codex itself is signed out.
+
+A key in the OS credential store counts as present when its reference is valid. The
+store is only opened for a launch, as it may ask the user. While `config.toml` cannot
+be read, no entry is sent.
+
+`crates/daemon/fixtures/inference_evidence.json` is a copy of Sacrum's
+`test/support/fixtures/inference_evidence.json`. See
+[Launch reports](testing.md#launch-reports) for the tests.
 
 ### Resources
 

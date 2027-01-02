@@ -434,6 +434,7 @@ pub(super) fn sample_daemon_config() -> DaemonConfig {
             provider_config_path: None,
             resource_limits: Some(Default::default()),
             capability_checks: Some(Default::default()),
+            logins: Arc::default(),
             provider_profiles: Default::default(),
         }),
     )
@@ -1203,6 +1204,81 @@ async fn heartbeat_reports_provider_changes_once_and_resources_always() {
     std::fs::write(&settings, "[resource_limits]\ncores = 2\n").unwrap();
     actor.cast(DaemonMessage::PublishHeartbeat).unwrap();
     assert_eq!(next().await, ("heartbeat".into(), None, None));
+
+    actor.cast(DaemonMessage::Shutdown).unwrap();
+    handle.await.unwrap();
+}
+
+/// Sacrum holds steps back until it hears that their provider is signed in, so
+/// the answer does not wait for the next heartbeat.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_confirmed_login_is_reported_at_once() {
+    use futures::{SinkExt, StreamExt};
+
+    let temp = tempfile::tempdir().unwrap();
+    let claude = vertebrae_test_executables::fake_executable(
+        temp.path(),
+        "claude",
+        r#"case "$*" in
+  "auth status --help") echo "Usage: claude auth status [options]" ;;
+  "auth status --json") echo '{"loggedIn": true, "email": "someone@example.com"}' ;;
+  *) exit 1 ;;
+esac"#,
+    )
+    .unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (config, _tokens) = renewal_config(ScriptedRenewer::new(false)).await;
+    let mut config = DaemonConfig {
+        base_url: format!("http://{}", listener.local_addr().unwrap()),
+        ..config
+    };
+    config.identity.access_token_expires_at = "2099-01-01T00:00:00Z".into();
+    let mut capabilities = (*config.capabilities).clone();
+    capabilities.provider_binaries.anthropic = Some(claude);
+    config.capabilities = Arc::new(capabilities);
+
+    let (events_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        while let Some(Ok(frame)) = socket.next().await {
+            let message: serde_json::Value = serde_json::from_slice(&frame.into_data()).unwrap();
+            let reply = serde_json::json!([message[0], message[1], message[2], "phx_reply", {"status": "ok"}]);
+            socket
+                .send(Message::Text(reply.to_string().into()))
+                .await
+                .unwrap();
+            events_tx.send(message).unwrap();
+        }
+    });
+    let mut next = async |wanted: &str| {
+        loop {
+            let message = tokio::time::timeout(Duration::from_secs(20), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if message[2] != "phoenix" && message[3] == wanted {
+                return message[4].clone();
+            }
+        }
+    };
+    let (actor, handle) = Actor::spawn(None, DaemonSupervisor, config).await.unwrap();
+
+    assert_eq!(next("phx_join").await["inference_version"], 1);
+    let claude = |message: &serde_json::Value| message["inference"]["entries"][0].clone();
+    assert_eq!(claude(&next("report").await)["status"], "unknown");
+
+    let heartbeat = next("heartbeat").await;
+    assert_eq!(
+        claude(&heartbeat),
+        serde_json::json!({
+            "provider": "anthropic", "harness": "claude", "status": "ready",
+            "operations": ["llm_inference"],
+        })
+    );
+    assert!(!heartbeat.to_string().contains("someone"));
 
     actor.cast(DaemonMessage::Shutdown).unwrap();
     handle.await.unwrap();

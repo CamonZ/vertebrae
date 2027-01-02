@@ -8,6 +8,7 @@
 mod acp;
 mod claude;
 mod codex;
+mod login;
 pub mod runtime;
 mod typesafe;
 
@@ -22,6 +23,7 @@ mod decision_model;
 mod model_picker;
 
 pub use decision_model::ResolvedDecisionModel;
+pub use login::Login;
 pub use model_picker::curate_local_chat_models;
 
 use std::{
@@ -112,6 +114,29 @@ impl ResolvedProvider {
             Self::Builtin(provider) => Some(*provider),
             Self::Custom { .. } => None,
         }
+    }
+
+    /// Whether the provider runs `model`, as far as this machine knows.
+    /// `codex_upstream` names a Codex model provider with models of its own.
+    pub fn check_model(
+        &self,
+        model: Option<&str>,
+        codex_upstream: Option<&str>,
+    ) -> Result<(), HarnessError> {
+        let checked = match self {
+            Self::Builtin(provider) => {
+                let upstream = codex_upstream.filter(|_| *provider == BuiltinProvider::Openai);
+                vertebrae_core::model_catalog::validate_provider_model_with_codex_provider(
+                    *provider, model, upstream,
+                )
+                .map_err(|error| error.to_string())
+            }
+            Self::Custom { id, profile } => match model {
+                Some(model) => profile.resolve_model(id, Some(model)).map(drop),
+                None => Ok(()),
+            },
+        };
+        checked.map_err(HarnessError::InvalidRequest)
     }
 
     fn profile(&self) -> Option<&ProviderProfile> {
@@ -575,11 +600,7 @@ impl HarnessRuntimeFactory {
                 environment: profile.env.clone(),
             })),
             ResolvedProvider::Builtin(_) => {
-                vertebrae_core::model_catalog::validate_provider_model(
-                    BuiltinProvider::Anthropic,
-                    request_config.model.as_deref(),
-                )
-                .map_err(|error| HarnessError::InvalidRequest(error.to_string()))?;
+                resolved.check_model(request_config.model.as_deref(), None)?;
                 Ok(None)
             }
         }
@@ -700,12 +721,10 @@ impl HarnessRuntimeFactory {
                 environment: profile.env.clone(),
             }),
             None => {
-                vertebrae_core::model_catalog::validate_provider_model_with_codex_provider(
-                    BuiltinProvider::Openai,
+                resolved.check_model(
                     request_config.model.as_deref(),
                     agent_config.codex_model_provider.as_deref(),
-                )
-                .map_err(|error| HarnessError::InvalidRequest(error.to_string()))?;
+                )?;
                 None
             }
         };
@@ -768,11 +787,7 @@ impl HarnessRuntimeFactory {
             return TypeSafeRuntime::from_config(config).map_err(map_typesafe_configuration_error);
         }
 
-        vertebrae_core::validate_provider_model(
-            BuiltinProvider::Typesafe,
-            request_config.model.as_deref(),
-        )
-        .map_err(|error| HarnessError::InvalidRequest(error.to_string()))?;
+        resolved.check_model(request_config.model.as_deref(), None)?;
         let api_key = self.typesafe_api_key()?;
         let mut config = TypeSafeClientConfig::new(api_key.unwrap_or_default());
         if let Some(base_url) = &self.config.typesafe.base_url {

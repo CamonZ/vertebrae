@@ -29,6 +29,9 @@ struct Machine {
     /// None before the first complete inventory.
     listed: Option<bool>,
     has_xcode: bool,
+    /// What a report says against launching the workflow's steps with
+    /// `antigravity_wf`. None when it can.
+    launch_problem: Option<&'static str>,
     limit: usize,
     steps: usize,
     /// None when the last resource report expired.
@@ -44,6 +47,7 @@ impl Machine {
             fresh: true,
             listed: Some(true),
             has_xcode: true,
+            launch_problem: None,
             limit: 2,
             steps: 0,
             free_memory: Some(8),
@@ -62,6 +66,14 @@ impl Machine {
             fresh: likely(),
             listed: optional(),
             has_xcode: likely(),
+            launch_problem: (!likely()).then(|| {
+                tc.draw(gs::sampled_from(vec![
+                    "missing",
+                    "unavailable",
+                    "unknown",
+                    "stale",
+                ]))
+            }),
             limit: tc.draw(gs::integers::<usize>().min_value(1).max_value(2)),
             steps: tc.draw(gs::integers::<usize>().max_value(2)),
             free_memory: likely().then(|| tc.draw(gs::integers::<u64>().max_value(8))),
@@ -88,6 +100,12 @@ impl Machine {
         if world.needs_xcode && !self.has_xcode {
             return Some(("missing_capability", vec!["tool:xcode"]));
         }
+        if self.launch_problem.is_some() {
+            return Some((
+                "missing_execution_profile",
+                vec!["harness:acp/provider:antigravity_wf"],
+            ));
+        }
         if self.steps >= self.limit {
             return Some(("location_saturated", vec![]));
         }
@@ -97,6 +115,19 @@ impl Machine {
             Some(free) if free < wanted => Some(("insufficient_resources", vec!["memory_mib"])),
             Some(_) => None,
         }
+    }
+
+    /// Two steps of the workflow name the same provider.
+    fn blocking_steps(&self) -> Value {
+        let step = |index: u128, name: &str| {
+            json!({
+                "task_id": TASK, "workflow_id": Uuid::from_u128(0x40), "workflow_name": "Ticket",
+                "step_id": Uuid::from_u128(0x50 + index), "step_name": name,
+                "operation": "llm_inference", "harness": "acp", "provider": "antigravity_wf",
+                "model": null, "problem": self.launch_problem,
+            })
+        };
+        json!([step(0, "Implement"), step(1, "Review")])
     }
 
     fn availability(&self, index: usize) -> Option<Value> {
@@ -205,6 +236,7 @@ impl World {
                 machine.connected || (self.owner == Some(*at) && !self.checks_capabilities);
             let capable = !self.checks_capabilities
                 || ((machine.has_xcode || !self.needs_xcode)
+                    && machine.launch_problem.is_none()
                     && machine.steps < machine.limit
                     && self.memory.is_none_or(|wanted| {
                         machine.free_memory.is_some_and(|free| free >= wanted)
@@ -233,9 +265,15 @@ impl World {
 
         let row = |at: usize, rejection: Option<(&str, Vec<&str>)>| {
             let (reason, unmet) = rejection.unzip();
+            let blocking_steps = if reason == Some("missing_execution_profile") {
+                self.machines[at].blocking_steps()
+            } else {
+                json!([])
+            };
             json!({
                 "daemon_id": daemon(at), "location_id": location(at),
                 "reason": reason, "unmet": unmet.unwrap_or_default(),
+                "blocking_steps": blocking_steps,
             })
         };
         let ranked = reachable
@@ -360,8 +398,15 @@ fn the_explanation_names_the_location_that_admission_picks(tc: TestCase) {
 
     let codes = |rows: &Value| -> Vec<Value> {
         let rows = rows.as_array().unwrap().iter();
-        rows.map(|row| json!([row["daemon_id"], row["reason"], row["unmet"]]))
-            .collect()
+        rows.map(|row| {
+            json!([
+                row["daemon_id"],
+                row["reason"],
+                row["unmet"],
+                row["blocking_steps"]
+            ])
+        })
+        .collect()
     };
     assert_eq!(
         codes(&json["placements"][0]["decisions"]),
@@ -432,6 +477,37 @@ VTB-1  Build the app
   eligible   nowhere
   blocked    machine-0: does not have tool:xcode"
     );
+}
+
+#[tokio::test]
+async fn place_names_the_steps_a_location_cannot_launch_and_why() {
+    for (problem, told) in [
+        ("missing", "is not set up there"),
+        (
+            "unavailable",
+            "is not installed, configured or signed in there",
+        ),
+        ("unknown", "has not confirmed there that it is signed in"),
+        ("stale", "was last reported too long ago"),
+        ("operation_unsupported", "does not run llm inference steps"),
+        ("model_unsupported", "does not offer the model"),
+    ] {
+        let unable = Machine {
+            launch_problem: Some(problem),
+            ..Machine::idle()
+        };
+
+        let (text, _) = World::of(vec![unable, Machine::idle()])
+            .ask(&["place", TASK])
+            .await;
+
+        let blocked = format!(
+            "blocked    machine-0: cannot launch Ticket / Implement, Ticket / Review: \
+             antigravity_wf through acp {told}"
+        );
+        assert!(text.ends_with(&blocked), "{text}");
+        assert!(text.contains("eligible   machine-1\n"), "{text}");
+    }
 }
 
 #[tokio::test]

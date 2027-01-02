@@ -62,10 +62,10 @@ pub use project_locations::{
 };
 pub use resources::{PlacementRequest, ResourceAmounts, ResourceLimits};
 pub use task_placement::{
-    ExcludedLocation, LocationCandidate, MachinePreview, Obstacle, PlacementChange,
-    PlacementDecision, PlacementExplanation, PlacementOutcome, PlacementReason, PlacementRefusal,
-    PlacementResult, PreviewWarning, RequestedPlacement, RequirementsDraft, RequirementsPreview,
-    RequirementsSaved, ResolvedPlacement, TaskPlacement,
+    BlockingStep, ExcludedLocation, LaunchProblem, LocationCandidate, MachinePreview, Obstacle,
+    PlacementChange, PlacementDecision, PlacementExplanation, PlacementOutcome, PlacementReason,
+    PlacementRefusal, PlacementResult, PreviewWarning, RequestedPlacement, RequirementsDraft,
+    RequirementsPreview, RequirementsSaved, ResolvedPlacement, TaskPlacement,
 };
 pub use task_service::{AssignedTask, TaskCheckout, TaskWorkspace};
 pub use workflow_service::{
