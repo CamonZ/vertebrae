@@ -212,7 +212,7 @@ pub(super) async fn find_location(
     choose_location(query, &known.locations).cloned()
 }
 
-fn choose_project<'a>(
+pub(super) fn choose_project<'a>(
     query: &str,
     projects: &'a [LocatedProject],
 ) -> Result<&'a LocatedProject, ServiceError> {
@@ -232,7 +232,7 @@ fn choose_location<'a>(
     })
 }
 
-async fn list(services: &GraphqlClient) -> Result<ProjectLocations, ServiceError> {
+pub(super) async fn list(services: &GraphqlClient) -> Result<ProjectLocations, ServiceError> {
     services
         .list_project_locations()
         .await

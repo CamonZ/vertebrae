@@ -69,7 +69,8 @@ use vertebrae_review_engine::review_threads::{
 };
 use vertebrae_sacrum_client::{
     DaemonEvidence, PlacementChange, PlacementPolicy, PlacementResult, ProjectLocations,
-    ProjectPlacement, ProjectRepository, RepositoryChange, TaskPlacement, TaskPlacementPolicy,
+    ProjectPlacement, ProjectRepository, RepositoryChange, RequirementsDraft, RequirementsPreview,
+    RequirementsSaved, TaskPlacement, TaskPlacementPolicy,
 };
 use vertebrae_sacrum_realtime::RealtimeUpdate;
 use vertebrae_sacrum_realtime::client::ConnectionState;
@@ -625,6 +626,20 @@ pub struct ProjectPolicyMutationResultDto {
 pub struct TaskPlacementPolicySnapshotDto {
     pub connection_id: String,
     pub policy: TaskPlacementPolicy,
+}
+
+/// What a draft would mean, as returned by `preview_requirements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RequirementsPreviewSnapshotDto {
+    pub connection_id: String,
+    pub preview: RequirementsPreview,
+}
+
+/// Confirms a `save_requirements`; read again for the resulting state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct RequirementsMutationResultDto {
+    pub connection_id: String,
+    pub saved: RequirementsSaved,
 }
 
 /// The repository after a `change_project_repository`. Null once removed.
@@ -1243,6 +1258,16 @@ pub enum LocalServerRequest {
         #[serde(deserialize_with = "explicit")]
         additions: Option<PlacementPolicy>,
     },
+    /// What saving a draft would change, and which machines fit it. Saves
+    /// nothing.
+    PreviewRequirements {
+        connection_id: String,
+        draft: RequirementsDraft,
+    },
+    SaveRequirements {
+        connection_id: String,
+        draft: RequirementsDraft,
+    },
     ChangeProjectRepository {
         connection_id: String,
         change: RepositoryChange,
@@ -1798,6 +1823,8 @@ pub enum LocalServerResult {
     ProjectPlacement(ProjectPlacementSnapshotDto),
     ProjectPolicyMutation(ProjectPolicyMutationResultDto),
     TaskPlacementPolicy(TaskPlacementPolicySnapshotDto),
+    RequirementsPreview(RequirementsPreviewSnapshotDto),
+    RequirementsMutation(RequirementsMutationResultDto),
     ProjectRepositoryMutation(ProjectRepositoryMutationResultDto),
     CapabilityEvidence(CapabilityEvidenceSnapshotDto),
     RemoteWorkspace(RemoteWorkspaceSnapshotDto),
@@ -2022,6 +2049,9 @@ fn register_workflow_and_daemon_types(types: &mut specta::TypeCollection) {
     types.register::<ProjectPlacementSnapshotDto>();
     types.register::<ProjectPolicyMutationResultDto>();
     types.register::<TaskPlacementPolicySnapshotDto>();
+    types.register::<RequirementsDraft>();
+    types.register::<RequirementsPreviewSnapshotDto>();
+    types.register::<RequirementsMutationResultDto>();
     types.register::<ProjectRepositoryMutationResultDto>();
     types.register::<CapabilityEvidenceSnapshotDto>();
     types.register::<RemoteWorkspaceSnapshotDto>();

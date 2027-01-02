@@ -2,6 +2,7 @@ import type { SavedProject } from "../../bindings";
 import { FixError } from "../../machineSetup/FixParts";
 import { FolderPath } from "../AddProject/FolderPath";
 import { prefixFieldError } from "../AddProject/ticketPrefix";
+import { ProjectRequirements } from "../Requirements/ProjectRequirements";
 import { DraftPanel, type DraftPanelExit } from "../panels/DraftPanel";
 import { useHomeDirectory } from "../ProjectSwitcher/useHomeDirectory";
 import { TextField } from "../StepPanel/fields";
@@ -75,6 +76,7 @@ export function ProjectPanel({ project, closing, onExitAnimationEnd, onClose }: 
         </div>
 
         <PrefixSection form={form} />
+        <ProjectRequirements projectId={project.project_id} />
       </div>
     </DraftPanel>
   );

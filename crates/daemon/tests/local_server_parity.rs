@@ -1735,6 +1735,7 @@ async fn placement_policies_are_managed_on_the_expected_connection_only() {
             "query ProjectPlacement",
             json!({ "project": {
                 "id": PROJECT, "repositories": [], "placement_policy": stored,
+                "require_locations": false, "require_capabilities": true,
             } }),
         ),
         (
@@ -1795,6 +1796,7 @@ async fn placement_policies_are_managed_on_the_expected_connection_only() {
             json!({ "project_id": PROJECT }),
             json!({ "placement": {
                 "project_id": PROJECT, "repositories": [], "policy": policy,
+                "enforcement": { "locations": false, "capabilities": true },
             } }),
         ),
         (
@@ -1859,6 +1861,119 @@ async fn placement_policies_are_managed_on_the_expected_connection_only() {
         assert!(
             request(&current, op, params).is_err(),
             "{op} clears a policy only when asked to"
+        );
+    }
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn requirements_are_previewed_and_saved_on_the_expected_connection_only() {
+    const PROJECT: &str = "11111111-1111-4111-8111-111111111111";
+    const DAEMON: &str = "44444444-4444-4444-8444-444444444444";
+
+    let sacrum = MockServer::start().await;
+    for (operation, data) in [
+        (
+            "query PreviewRequirements",
+            json!({
+                "daemons": [{
+                    "id": DAEMON, "display_name": "studio", "status": "active",
+                    "location_id": null, "connection_status": "offline", "last_seen_at": null,
+                    "os": null, "health": null, "capabilities": null,
+                    "capability_evidence": null,
+                }],
+                "availability": {
+                    "require_locations": false, "require_capabilities": false,
+                    "availability": [],
+                },
+                "requirements": {
+                    "id": PROJECT, "repositories": [], "placement_policy": null,
+                    "require_locations": false, "require_capabilities": false,
+                },
+            }),
+        ),
+        (
+            "query ProjectPlacement",
+            json!({ "project": {
+                "id": PROJECT, "repositories": [], "placement_policy": null,
+                "require_locations": false, "require_capabilities": false,
+            } }),
+        ),
+        (
+            "mutation SetProjectEnforcement",
+            json!({ "update_project": {
+                "require_locations": true, "require_capabilities": false,
+            } }),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(body_string_contains(operation))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+            .expect(1)
+            .mount(&sacrum)
+            .await;
+    }
+
+    let data_dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let client = Arc::new(GraphqlClient::new(SacrumConfig::new(
+        sacrum.uri(),
+        "secret-token".to_string(),
+        PROJECT.to_string(),
+    )));
+    let current = client.connection_identity().to_string();
+    let (server, _state) = spawn_with_client(data_dir.path(), workspace.path(), Some(client)).await;
+    let http = reqwest::Client::new();
+
+    let draft = json!({
+        "kind": "project", "project_id": PROJECT,
+        "enforcement": { "locations": true, "capabilities": false },
+        "policy": { "repository_ids": [], "requirements": [], "resources": [] },
+    });
+    let request = |connection_id: &str, op: &str, draft: &serde_json::Value| {
+        let params = json!({ "connection_id": connection_id, "draft": draft });
+        serde_json::from_value::<LocalServerRequest>(json!({ "op": op, "params": params }))
+    };
+    let answered = [
+        (
+            "preview_requirements",
+            json!({ "preview": {
+                "enforcement_before": { "locations": false, "capabilities": false },
+                "enforcement": { "locations": true, "capabilities": false },
+                "added": [], "removed": [], "inherited": [],
+                "machines": [{
+                    "daemon_id": DAEMON, "name": "studio", "last_reported_at": null,
+                    "eligible": false, "considered": false,
+                    "obstacles": [{ "kind": "offline" }, { "kind": "checkout_missing" }],
+                    "unmet": [], "unreported": [],
+                }],
+                "warnings": [{ "kind": "no_eligible_machine" }],
+            } }),
+        ),
+        (
+            "save_requirements",
+            json!({ "saved": { "enforcement_error": null } }),
+        ),
+    ];
+    for (op, mut expected) in answered {
+        let stale = request("another", op, &draft).unwrap();
+        match post_rpc(&http, &server, &stale).await {
+            LocalServerResponse::Error { error } => assert_eq!(error.code, "stale_connection"),
+            other => panic!("expected stale_connection for {op}, got {other:?}"),
+        }
+
+        let answer = post_rpc(&http, &server, &request(&current, op, &draft).unwrap()).await;
+        let LocalServerResponse::Ok { data } = answer else {
+            panic!("expected Ok for {op}, got {answer:?}");
+        };
+        expected["connection_id"] = json!(current);
+        assert_eq!(serde_json::to_value(&data).unwrap()["value"], expected);
+
+        let mut incomplete = draft.clone();
+        incomplete.as_object_mut().unwrap().remove("policy");
+        assert!(
+            request(&current, op, &incomplete).is_err(),
+            "{op} never takes a missing policy for an empty one"
         );
     }
     server.shutdown().await;
@@ -2098,6 +2213,8 @@ fn exports_concrete_typescript_bindings_for_all_parity_types() {
         "export type ProjectPlacementSnapshotDto",
         "export type ProjectPolicyMutationResultDto",
         "export type TaskPlacementPolicySnapshotDto",
+        "export type RequirementsPreviewSnapshotDto",
+        "export type RequirementsMutationResultDto",
         "export type ProjectRepositoryMutationResultDto",
         "export type CapabilityEvidenceSnapshotDto",
         "export type AdmissionDiagnosis",

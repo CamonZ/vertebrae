@@ -213,6 +213,7 @@ async fn repositories_keep_their_ids_and_every_observed_state() {
             .collect();
         let row = json!({
             "id": project(), "repositories": rows, "placement_policy": null,
+            "require_locations": true, "require_capabilities": false,
         });
         let server = answering(json!({ "data": { "project": row } })).await;
 
@@ -222,6 +223,7 @@ async fn repositories_keep_their_ids_and_every_observed_state() {
             serde_json::to_value(read).unwrap(),
             json!({
                 "project_id": project(),
+                "enforcement": { "locations": true, "capabilities": false },
                 "repositories": lower_case(&json!(rows), &["discovery", "readiness"]),
                 "policy": null,
             }),
@@ -350,7 +352,10 @@ async fn an_older_sacrum_supports_no_policy_but_still_lists_checkouts() {
 async fn a_policy_in_a_newer_format_is_never_taken_for_an_empty_one() {
     let newer = json!({ "version": 2, "repository_ids": [], "requirements": [], "resources": [] });
     let server = answering(json!({ "data": {
-        "project": { "id": project(), "repositories": [], "placement_policy": newer },
+        "project": {
+            "id": project(), "repositories": [], "placement_policy": newer,
+            "require_locations": false, "require_capabilities": false,
+        },
         "task": { "placement_additions": null, "effective_placement_policy": newer },
     } }))
     .await;

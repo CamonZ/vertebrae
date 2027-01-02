@@ -17,7 +17,9 @@ use vertebrae_sacrum_client::daemon_service::{
     DaemonBootstrap, DaemonCredentialMetadata, DaemonEnrollmentMetadata, DaemonRefusal,
     DaemonRename, DaemonServiceError, DaemonSummary,
 };
-use vertebrae_sacrum_client::{GraphqlClient, PlacementChange, PlacementPolicy, RepositoryChange};
+use vertebrae_sacrum_client::{
+    GraphqlClient, PlacementChange, PlacementPolicy, RepositoryChange, RequirementsDraft,
+};
 use vertebrae_sacrum_client::{
     PipelineStepResponse, PipelineStepTransitionResponse, PipelineWorkflowResponse,
     PipelineWorkflowTransitionResponse,
@@ -33,10 +35,10 @@ use crate::local_server::protocol::{
     PipelineStepTransitionDto, PipelineSummaryDto, PipelineTaskCountsDto, PipelineWorkflowDto,
     PipelineWorkflowTransitionDto, ProjectLocationMutationResultDto, ProjectLocationsSnapshotDto,
     ProjectPlacementSnapshotDto, ProjectPolicyMutationResultDto,
-    ProjectRepositoryMutationResultDto, RemoteWorkspaceSnapshotDto, StopRunTargetDto,
-    TaskPlacementPolicySnapshotDto, TaskPlacementResultsDto, TaskPlacementsSnapshotDto,
-    UpdateStepRequest, UpdateTaskRequest, UpdateWorkflowRequest, WorkflowTransitionDetailsDto,
-    WorkflowWithTasksDto,
+    ProjectRepositoryMutationResultDto, RemoteWorkspaceSnapshotDto, RequirementsMutationResultDto,
+    RequirementsPreviewSnapshotDto, StopRunTargetDto, TaskPlacementPolicySnapshotDto,
+    TaskPlacementResultsDto, TaskPlacementsSnapshotDto, UpdateStepRequest, UpdateTaskRequest,
+    UpdateWorkflowRequest, WorkflowTransitionDetailsDto, WorkflowWithTasksDto,
 };
 use crate::workspace_reads::{
     WorkspaceReadError, WorkspaceReadOperation, WorkspaceReadTarget, read_from_owner,
@@ -1727,6 +1729,42 @@ pub(super) async fn set_task_placement_additions(
         TaskPlacementPolicySnapshotDto {
             connection_id,
             policy,
+        },
+    ))
+}
+
+pub(super) async fn preview_requirements(
+    state: &LocalServerState,
+    connection_id: &str,
+    draft: &RequirementsDraft,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, preview) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.preview_requirements(draft).await
+        })
+        .await?;
+    Ok(LocalServerResult::RequirementsPreview(
+        RequirementsPreviewSnapshotDto {
+            connection_id,
+            preview,
+        },
+    ))
+}
+
+pub(super) async fn save_requirements(
+    state: &LocalServerState,
+    connection_id: &str,
+    draft: &RequirementsDraft,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, saved) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.save_requirements(draft).await
+        })
+        .await?;
+    Ok(LocalServerResult::RequirementsMutation(
+        RequirementsMutationResultDto {
+            connection_id,
+            saved,
         },
     ))
 }

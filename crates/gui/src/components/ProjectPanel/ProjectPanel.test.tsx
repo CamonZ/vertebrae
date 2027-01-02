@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ProjectNumbering, ProjectScope, SavedProject } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
 import { queryKeys } from "../../query/queryKeys";
 import { useUIStore } from "../../stores/uiStore";
+import { render } from "../../test/test-utils";
 import { GlobalEntityPanelHost } from "../GlobalEntityPanelHost";
 import { ProjectSwitcher } from "../ProjectSwitcher/ProjectSwitcher";
 
@@ -25,6 +25,7 @@ vi.mock("../../bindings", () => {
   return {
     commands: {
       getProjects: () => ok([NOTES]),
+      getSacrumConnectionIdentity: () => ok(null),
       getProjectNumbering: () => ok({ ...backend.numbering }),
       setProjectKeyPrefix: (_id: string, prefix: string | null) => {
         backend.saved.push(prefix);
@@ -42,10 +43,10 @@ vi.mock("../../bindings", () => {
 
 function renderPanel() {
   render(
-    <MemoryRouter>
+    <>
       <ProjectSwitcher name="alpha" path="/Users/dev/alpha" />
       <GlobalEntityPanelHost />
-    </MemoryRouter>
+    </>
   );
 }
 

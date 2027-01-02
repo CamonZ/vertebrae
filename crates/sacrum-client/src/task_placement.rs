@@ -63,6 +63,11 @@ pub enum Obstacle {
     MissingCapability {
         requirement: String,
     },
+    /// What the location lacks of the project's requirements and the ticket's
+    /// additions, as Sacrum puts it, with what it found instead.
+    RequirementsUnmet {
+        unmet: Vec<String>,
+    },
     /// The location reports that something it offers is broken.
     Degraded,
     /// Every slot of the location is taken.
@@ -290,6 +295,9 @@ impl HostRow {
             // Nothing in particular is missing when it does not say what it has.
             PlacementReason::MissingCapability | PlacementReason::LocationDegraded => {
                 vec![Obstacle::Degraded]
+            }
+            PlacementReason::PlacementPolicyUnmet => {
+                vec![Obstacle::RequirementsUnmet { unmet: unmet() }]
             }
             PlacementReason::LocationSaturated => vec![Obstacle::Saturated],
             PlacementReason::ResourcesUnknown => {
@@ -655,8 +663,12 @@ fn take<T: serde::de::DeserializeOwned>(
 }
 
 mod explanation;
+mod preview;
 #[cfg(test)]
 mod tests;
 
 use explanation::DecisionRow;
 pub use explanation::{ExcludedLocation, PlacementDecision, PlacementExplanation, PlacementReason};
+pub use preview::{
+    MachinePreview, PreviewWarning, RequirementsDraft, RequirementsPreview, RequirementsSaved,
+};

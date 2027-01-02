@@ -10,6 +10,7 @@ mod placement_explanation_tests;
 use vertebrae_sacrum_client::test_support as mock;
 mod ready_tests;
 mod refs_tests;
+mod requirements_tests;
 mod resolve_ids_tests;
 mod run_workflow_tests;
 mod sections_tests;

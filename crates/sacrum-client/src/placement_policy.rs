@@ -19,9 +19,13 @@ use crate::project_locations::{CheckoutDiscovery, CheckoutReadiness};
 use crate::queries::placement_policy::{
     CAPABILITY_EVIDENCE, CREATE_PROJECT_REPOSITORY, DELETE_PROJECT_REPOSITORY,
     LIST_DECLARED_REPOSITORIES, PLACEMENT_POLICY_FIELDS, PROJECT_PLACEMENT,
-    PROJECT_REPOSITORY_FIELDS, SET_PROJECT_PLACEMENT_POLICY, SET_TASK_PLACEMENT_ADDITIONS,
-    TASK_PLACEMENT_POLICY, UPDATE_PROJECT_REPOSITORY,
+    PROJECT_REPOSITORY_FIELDS, SET_PROJECT_ENFORCEMENT, SET_PROJECT_PLACEMENT_POLICY,
+    SET_TASK_PLACEMENT_ADDITIONS, TASK_PLACEMENT_POLICY, UPDATE_PROJECT_REPOSITORY,
 };
+
+mod notation;
+
+pub(crate) use notation::Version;
 
 /// The policy format that [`PlacementPolicy`] describes.
 const POLICY_VERSION: u32 = 1;
@@ -174,10 +178,31 @@ pub struct DeclaredRepository {
     pub origin: String,
 }
 
+/// What Sacrum insists on before it sends a project's work to a machine. With
+/// neither, any connected machine will do. Allowing a location is only
+/// permission, and has no effect until one of these is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Enforcement {
+    /// The location must be allowed and have a usable checkout.
+    #[serde(alias = "require_locations")]
+    pub locations: bool,
+    /// The same, and the machine must meet all requirements too.
+    #[serde(alias = "require_capabilities")]
+    pub capabilities: bool,
+}
+
+impl Enforcement {
+    pub fn requires_checkout(self) -> bool {
+        self.locations || self.capabilities
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProjectPlacement {
     pub project_id: ProjectId,
+    pub enforcement: Enforcement,
     pub repositories: Vec<ProjectRepository>,
     /// What every ticket of the project needs.
     pub policy: Option<PlacementPolicy>,
@@ -264,7 +289,7 @@ pub struct DaemonEvidence {
 
 /// A policy as Sacrum sent it, whose format may be newer than this client.
 #[derive(Deserialize)]
-struct StoredPolicy(Value);
+pub(crate) struct StoredPolicy(Value);
 
 impl TryFrom<StoredPolicy> for PlacementPolicy {
     type Error = DaemonServiceError;
@@ -283,13 +308,17 @@ impl TryFrom<StoredPolicy> for PlacementPolicy {
     }
 }
 
-fn readable(stored: Option<StoredPolicy>) -> Result<Option<PlacementPolicy>, DaemonServiceError> {
+pub(crate) fn readable(
+    stored: Option<StoredPolicy>,
+) -> Result<Option<PlacementPolicy>, DaemonServiceError> {
     stored.map(PlacementPolicy::try_from).transpose()
 }
 
 #[derive(Deserialize)]
 struct ProjectRow {
     id: ProjectId,
+    #[serde(flatten)]
+    enforcement: Enforcement,
     repositories: Vec<ProjectRepository>,
     placement_policy: Option<StoredPolicy>,
 }
@@ -316,7 +345,10 @@ impl TryFrom<TaskRow> for TaskPlacementPolicy {
     }
 }
 
-fn contract_error(error: SacrumClientError, transport: DaemonTransport) -> DaemonServiceError {
+pub(crate) fn contract_error(
+    error: SacrumClientError,
+    transport: DaemonTransport,
+) -> DaemonServiceError {
     if CONTRACT_FIELDS
         .iter()
         .any(|field| lacks_field(&error, field))
@@ -352,6 +384,7 @@ impl GraphqlClient {
 
         Ok(ProjectPlacement {
             project_id: row.id,
+            enforcement: row.enforcement,
             repositories: row.repositories,
             policy: readable(row.placement_policy)?,
         })
@@ -395,6 +428,22 @@ impl GraphqlClient {
             .map_err(|error| contract_error(error, DaemonTransport::Write))?;
 
         readable(row.placement_policy)
+    }
+
+    /// Answers with what Sacrum enforces from now on.
+    pub async fn set_project_enforcement(
+        &self,
+        project_id: ProjectId,
+        enforcement: Enforcement,
+    ) -> Result<Enforcement, DaemonServiceError> {
+        let variables = json!({
+            "id": project_id,
+            "locations": enforcement.locations,
+            "capabilities": enforcement.capabilities,
+        });
+        self.execute(SET_PROJECT_ENFORCEMENT, variables, "update_project")
+            .await
+            .map_err(|error| contract_error(error, DaemonTransport::Write))
     }
 
     pub async fn task_placement_policy(
