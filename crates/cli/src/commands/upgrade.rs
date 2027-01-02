@@ -27,7 +27,7 @@ pub enum UpgradeCommand {
     /// Look for a newer release now
     Check,
     /// Install the newest release, and wait until it runs. The daemon installs
-    /// it once no chat or workflow step runs and the desktop app is closed
+    /// it once no chat or workflow step runs, and restarts an open desktop app
     Install,
 }
 
@@ -230,7 +230,11 @@ fn describe_progress(progress: &UpdateProgress) -> Option<String> {
             let wait = match reason {
                 ActiveWork::WorkflowStep => "running workflow steps end",
                 ActiveWork::Chat => "running chats end",
-                ActiveWork::OpenApp => "you quit the Vertebrae app",
+                ActiveWork::OpenApp => {
+                    return Some(format!(
+                        "{version} is installed. Waiting for the Vertebrae app to restart"
+                    ));
+                }
             };
             format!("{version} is ready. The daemon installs it once {wait}")
         }

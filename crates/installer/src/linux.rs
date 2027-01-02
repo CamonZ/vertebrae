@@ -16,6 +16,7 @@ use crate::service::ServiceInstallReport;
 #[cfg(target_os = "linux")]
 use crate::service::{
     SERVICE_HEALTH_POLL_INTERVAL, ServiceRelaunch, relaunch_registered_service_with,
+    start_stopped_service_with,
 };
 use crate::service::{SYSTEMD_UNIT_NAME, ServiceStatus};
 
@@ -221,6 +222,16 @@ pub(crate) fn relaunch_service_if_registered() -> Result<ServiceRelaunch, Instal
     relaunch_registered_service_with(
         service_status,
         || run_systemctl(restart_arguments()),
+        || std::thread::sleep(SERVICE_HEALTH_POLL_INTERVAL),
+    )
+}
+
+/// `systemctl start` leaves a running service alone.
+#[cfg(target_os = "linux")]
+pub(crate) fn start_service_if_stopped() -> Result<ServiceRelaunch, InstallerError> {
+    start_stopped_service_with(
+        service_status,
+        || run_systemctl(["start", SYSTEMD_UNIT_NAME]),
         || std::thread::sleep(SERVICE_HEALTH_POLL_INTERVAL),
     )
 }

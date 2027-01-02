@@ -431,21 +431,21 @@ if [ $# -eq 0 ]; then while [ -e "$manager/hold" ]; do sleep 0.05; done; fi
 exec "REAL" "$@"
 "#;
 
-    struct Closing {
+    /// An app that is open while it is updated.
+    struct OpenApp {
         lab: Lab,
         running: Running,
-        app: Child,
+        process: Child,
     }
 
-    impl Drop for Closing {
+    impl Drop for OpenApp {
         fn drop(&mut self) {
-            let _ = self.app.kill();
-            let _ = self.app.wait();
+            let _ = self.process.kill();
+            let _ = self.process.wait();
         }
     }
 
-    impl Closing {
-        /// An open app whose update is downloaded and waits for it.
+    impl OpenApp {
         async fn new() -> Option<Self> {
             let lab = Lab::new().await?;
             let bin = lab.machine.root.path().join("bin");
@@ -458,7 +458,7 @@ exec "REAL" "$@"
             let program = app.join("Contents/MacOS/Vertebrae");
             fs::copy(env::current_exe().unwrap(), &program).unwrap();
             vertebrae_installer::bundle_update::record_desktop_app(&program).unwrap();
-            let app = Command::new(&program)
+            let process = Command::new(&program)
                 .args(["--ignored", "--exact", "desktop::stays_open"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -469,10 +469,15 @@ exec "REAL" "$@"
             lab.publish_for(b"headless", &image, "desktop", &image)
                 .await;
             let running = lab.start();
-            running.approve(&lab.offered).await;
-            let closing = Self { lab, running, app };
-            closing.waits_for(ActiveWork::OpenApp).await;
-            Some(closing)
+            Some(Self {
+                lab,
+                running,
+                process,
+            })
+        }
+
+        async fn approve(&self) {
+            self.running.approve(&self.lab.offered).await;
         }
 
         async fn waits_for(&self, reason: ActiveWork) {
@@ -481,14 +486,18 @@ exec "REAL" "$@"
             self.running.until(|progress| *progress == waiting).await;
         }
 
-        /// What the app does for "Restart to update".
-        async fn close_app(&mut self) {
-            let status = self.running.updates.close_app().await.unwrap();
-            let version = self.lab.offered.version.clone();
-            assert_eq!(status.progress, UpdateProgress::Installing { version });
-            assert_eq!(self.lab.machine.calls(), "", "the app is still open");
-            self.app.kill().unwrap();
-            self.app.wait().unwrap();
+        /// What the app does once only its restart is left.
+        async fn restart(&mut self) {
+            self.waits_for(ActiveWork::OpenApp).await;
+            self.assert_untouched();
+            self.process.kill().unwrap();
+            self.process.wait().unwrap();
+        }
+
+        /// The app still runs, and was neither closed nor opened.
+        fn assert_untouched(&mut self) {
+            assert!(self.process.try_wait().unwrap().is_none());
+            assert_eq!(self.noted("opened"), "");
         }
 
         fn noted(&self, file: &str) -> String {
@@ -515,7 +524,7 @@ exec "REAL" "$@"
             // A daemon that starts later finds nothing left to do.
             let later = self.lab.start();
             later.updates.check().await;
-            vertebrae_installer::bundle_update::reopen_closed_app().unwrap();
+            assert!(vertebrae_installer::bundle_update::reopen_closed_app().unwrap());
             assert_eq!(self.noted("opened"), expected);
             assert_eq!(self.noted("alerts"), "");
         }
@@ -572,109 +581,123 @@ exec "REAL" "$@"
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_closed_app_opens_once_the_new_daemon_serves_it() {
-        let Some(mut closing) = Closing::new().await else {
+    async fn an_open_app_restarts_last_once_the_new_daemon_serves_it() {
+        let Some(mut app) = OpenApp::new().await else {
             return;
         };
-        fs::write(closing.lab.machine.manager("hold"), "").unwrap();
+        let version = app.lab.offered.version.clone();
+        fs::write(app.lab.machine.manager("hold"), "").unwrap();
+        let before = app.lab.files();
 
-        // The app stays open while closing it would be in vain.
-        let step = closing.running.resources.reserve_for_tests().await;
-        let refused = closing.running.updates.close_app().await.unwrap_err();
-        assert!(refused.contains("a workflow step is running"), "{refused}");
-        closing.waits_for(ActiveWork::WorkflowStep).await;
+        // Running work delays the update. The open app does not.
+        let step = app.running.resources.reserve_for_tests().await;
+        app.approve().await;
+        app.waits_for(ActiveWork::WorkflowStep).await;
+        assert_eq!(app.lab.machine.calls(), "", "the service was touched");
+        assert_eq!(app.lab.files(), before);
         drop(step);
-        closing.close_app().await;
-        closing.running.updates.close_app().await.unwrap();
 
-        // The new daemon runs and is not ready. The app would find nothing.
+        // Everything is replaced, and the new daemon runs but is not ready.
         for _ in 0..1200 {
-            if closing.lab.machine.pid().is_some() {
+            if app.lab.machine.pid().is_some() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(is_alive(&closing.lab.machine.pid().unwrap()));
-        let progress = closing.running.updates.status().progress;
-        assert!(progress.is_unfinished(), "{progress:?}");
-        assert_eq!(closing.noted("opened"), "");
+        let daemon = app.lab.machine.pid();
+        assert!(is_alive(daemon.as_ref().unwrap()));
+        assert_ne!(app.lab.files(), before);
+        let installing = UpdateProgress::Installing {
+            version: version.clone(),
+        };
+        assert_eq!(app.running.updates.status().progress, installing);
+        app.assert_untouched();
 
-        fs::remove_file(closing.lab.machine.manager("hold")).unwrap();
-        let status = closing.running.until(ended).await;
-        let version = closing.lab.offered.version.clone();
-        assert_eq!(status.progress, UpdateProgress::Installed { version });
-        let version = &closing.lab.offered.version;
-        closing.assert_opened_once(version).await;
-        closing.lab.assert_user_data_is_kept();
+        // Only the restart is left, so no other update starts before it.
+        fs::remove_file(app.lab.machine.manager("hold")).unwrap();
+        app.waits_for(ActiveWork::OpenApp).await;
+        assert_eq!(app.lab.machine.ask_daemon().await["status"], "ok");
+        app.running.updates.check().await;
+        let build = app.lab.offered.build.clone();
+        let refused = app.running.updates.install(version.clone(), build);
+        assert!(refused.unwrap_err().contains("not finished"));
+
+        app.restart().await;
+        let status = app.running.until(ended).await;
+        let installed = UpdateProgress::Installed {
+            version: version.clone(),
+        };
+        assert_eq!(status.progress, installed);
+        app.assert_opened_once(&version).await;
+        app.lab.assert_user_data_is_kept();
 
         // The app makes sure of its daemon when it starts, and must not
         // disconnect itself by that.
-        let machine = &closing.lab.machine;
-        let before = (machine.pid(), machine.calls().matches("bootstrap").count());
+        let machine = &app.lab.machine;
+        let starts = machine.calls().matches("bootstrap").count();
         vertebrae_installer::daemon_control::ensure_daemon_running(
             Path::new("no-script"),
             "no-target",
             &std::sync::Mutex::new(()),
         )
         .unwrap();
-        let after = (machine.pid(), machine.calls().matches("bootstrap").count());
-        assert_eq!(after, before);
+        assert_eq!(machine.pid(), daemon);
+        assert_eq!(machine.calls().matches("bootstrap").count(), starts);
         assert_eq!(machine.ask_daemon().await["status"], "ok");
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_closed_app_opens_with_the_previous_daemon_after_a_rollback() {
-        let Some(mut closing) = Closing::new().await else {
+    async fn an_open_app_stays_open_after_a_rollback() {
+        let Some(mut app) = OpenApp::new().await else {
             return;
         };
-        let new = new_tools(&closing.lab).join("vtb-daemon");
-        let refused = closing.lab.machine.manager("refused");
+        let new = new_tools(&app.lab).join("vtb-daemon");
+        let refused = app.lab.machine.manager("refused");
         fs::write(refused, new.to_str().unwrap()).unwrap();
 
-        closing.close_app().await;
-        let status = closing.running.until(ended).await;
+        app.approve().await;
+        let status = app.running.until(ended).await;
         let UpdateProgress::RolledBack { reason, .. } = status.progress else {
             panic!("{status:?}");
         };
         assert!(reason.contains("start refused"), "{reason}");
-        closing.assert_opened_once(OLD).await;
+        assert!(is_alive(&app.lab.machine.pid().unwrap()));
+        app.assert_untouched();
+        assert_eq!(app.noted("alerts"), "");
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_closed_app_stays_closed_and_the_user_is_told_when_no_daemon_starts() {
-        let Some(mut closing) = Closing::new().await else {
+    async fn an_open_app_stays_open_and_the_user_is_told_when_no_daemon_starts() {
+        let Some(mut app) = OpenApp::new().await else {
             return;
         };
-        fs::write(closing.lab.machine.manager("refuse-all"), "").unwrap();
+        fs::write(app.lab.machine.manager("refuse-all"), "").unwrap();
 
-        closing.close_app().await;
-        closing.running.until(ended).await;
-        let alerts = closing.until_noted("alerts").await;
+        app.approve().await;
+        app.running.until(ended).await;
+        let alerts = app.until_noted("alerts").await;
         assert_eq!(alerts.lines().count(), 1, "{alerts}");
         assert!(
             alerts.contains("previous daemon did not start again"),
             "{alerts}"
         );
-
-        vertebrae_installer::bundle_update::reopen_closed_app().unwrap();
-        assert_eq!(closing.noted("opened"), "");
+        app.assert_untouched();
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_closed_app_opens_again_when_nothing_could_be_installed() {
-        let Some(mut closing) = Closing::new().await else {
+    async fn an_open_app_stays_open_when_nothing_could_be_installed() {
+        let Some(mut app) = OpenApp::new().await else {
             return;
         };
-        let before = closing.lab.files();
-        fs::write(closing.lab.machine.manager("disabled"), "").unwrap();
+        let before = app.lab.files();
+        fs::write(app.lab.machine.manager("disabled"), "").unwrap();
 
-        closing.close_app().await;
-        let status = closing.running.until(ended).await;
+        app.approve().await;
+        let status = app.running.until(ended).await;
         let UpdateProgress::RolledBack { .. } = status.progress else {
             panic!("{status:?}");
         };
-        let opened = closing.until_noted("opened").await;
-        assert_eq!(opened.lines().count(), 1, "{opened}");
-        assert_eq!(closing.lab.files(), before);
+        assert_eq!(app.lab.files(), before);
+        app.assert_untouched();
     }
 }

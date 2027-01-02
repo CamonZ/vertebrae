@@ -1600,13 +1600,6 @@ async installUpdate(version: string, build: string) : Promise<Result<UpdateStatu
     return await localServerRpcResult("install_update", { version, build }) as Result<UpdateStatus, CommandError>;
 },
 /**
- * Install the update that waits for the app. Save the user's work first, and
- * quit once it succeeds. The daemon opens the app again.
- */
-async closeAppForUpdate() : Promise<Result<UpdateStatus, CommandError>> {
-    return await localServerRpcResult("close_app_for_update") as Result<UpdateStatus, CommandError>;
-},
-/**
  * Quit the application.
  *
  * Used by the first-run install screen's Cancel button so a user who does not

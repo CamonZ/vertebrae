@@ -8,7 +8,7 @@ use crate::error::InstallerError;
 use crate::service::{SERVICE_HEALTH_ATTEMPTS, ServiceRelaunch, ServiceStatus};
 
 #[cfg(target_os = "macos")]
-fn launchctl(arguments: &[&str]) -> Result<String, InstallerError> {
+pub(super) fn launchctl(arguments: &[&str]) -> Result<String, InstallerError> {
     let failure = |reason| InstallerError::Launchctl {
         action: arguments.join(" "),
         reason,

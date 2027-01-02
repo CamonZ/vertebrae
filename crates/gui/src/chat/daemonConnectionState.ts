@@ -39,7 +39,7 @@ export function daemonBannerInfo(state: DaemonConnectionState): DaemonBannerInfo
       return {
         severity: "error",
         title: "Vertebrae daemon version mismatch",
-        detail: `GUI (${state.guiVersion}) and daemon (${state.daemonVersion}) are out of sync. Relaunch the app or refresh vtb-daemon; the GUI will not fall back to an embedded writer.`,
+        detail: `GUI (${state.guiVersion}) and daemon (${state.daemonVersion}) are out of sync. Install the update in Settings > Updates; the GUI will not fall back to an embedded writer.`,
         actionLabel: "Recheck connection",
         canRetry: true,
       };

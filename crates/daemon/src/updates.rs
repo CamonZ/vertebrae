@@ -14,8 +14,8 @@ use std::time::Duration;
 use tokio::sync::{Notify, watch};
 use vertebrae_installer::bundle_manifest::{BUNDLE_TARGET, BundleRelease, Channel, select_bundle};
 use vertebrae_installer::bundle_update::{
-    self, BundleStaging, BundleUpdate, Installation, cancel_waiting_update, expect_app_to_close,
-    is_being_applied, latest_update, reopen_closed_app,
+    self, BundleStaging, Installation, cancel_waiting_update, is_being_applied, latest_update,
+    reopen_closed_app,
 };
 use vertebrae_installer::daemon_control::LocalServerConnection;
 pub use vertebrae_installer::update_status::{
@@ -35,9 +35,8 @@ pub const APPLY_COMMAND: &str = "apply-update";
 const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// How often a waiting update looks whether it can go on.
 const IDLE_POLL: Duration = Duration::from_secs(5);
-/// How long an app that said it closes may take.
-const CLOSE_LIMIT: Duration = Duration::from_secs(30);
-const CLOSE_POLL: Duration = Duration::from_millis(250);
+/// How often an app that restarts is looked for.
+const RESTART_POLL: Duration = Duration::from_secs(1);
 /// For one question to a daemon that was just started.
 const ANSWER_LIMIT: Duration = Duration::from_secs(1);
 /// Before an update that could not be finished is tried again.
@@ -57,9 +56,6 @@ pub struct Updates {
     running: DaemonRelease,
     source: UpdateSource,
     state: Mutex<State>,
-    /// Held while the waiting update is looked at, so the app's request and
-    /// the background task never take each other for running work.
-    turn: tokio::sync::Mutex<()>,
     /// Ends the wait for the next check early.
     wake: Notify,
 }
@@ -73,8 +69,6 @@ struct State {
     /// What the journal does not know. Without it, the journal tells how the
     /// latest update ended.
     progress: Option<UpdateProgress>,
-    /// Keeps the computer idle from the app's promise to close on.
-    closing: Option<Pause>,
 }
 
 /// The release the user agreed to install.
@@ -94,7 +88,6 @@ pub struct UpdateSource {
 
 /// The running service. Dropping it does not stop the service.
 pub struct UpdateService {
-    updates: Arc<Updates>,
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -106,7 +99,6 @@ impl UpdateService {
         let _ = self.stop.send(true);
         self.task.abort();
         let _ = self.task.await;
-        self.updates.lock().closing = None;
     }
 }
 
@@ -125,7 +117,6 @@ impl Updates {
             running,
             source,
             state: Mutex::default(),
-            turn: tokio::sync::Mutex::default(),
             wake: Notify::new(),
         }
     }
@@ -152,11 +143,7 @@ impl Updates {
                 updates.run(stopped).await;
             }
         });
-        UpdateService {
-            updates: Arc::clone(self),
-            stop,
-            task,
-        }
+        UpdateService { stop, task }
     }
 
     pub fn status(&self) -> UpdateStatus {
@@ -215,7 +202,8 @@ impl Updates {
             let total_bytes = offer.artifact.size;
 
             let recorded = latest_update().map_err(|error| error.to_string())?;
-            let unfinished = recorded.is_some_and(|(phase, ..)| !phase.is_terminal());
+            let unfinished = recorded
+                .is_some_and(|(phase, _, bundle)| !phase.is_terminal() || bundle.reopen_app);
             if state.approved.is_some() || unfinished {
                 return Err("Another update is not finished yet".to_string());
             }
@@ -225,45 +213,6 @@ impl Updates {
                 total_bytes,
             });
             state.approved = Some(Approval { version, build });
-        }
-        self.wake.notify_one();
-        Ok(self.status())
-    }
-
-    /// Install the update that waits for the app, which closes once this
-    /// returns. The app opens again when a daemon serves it.
-    pub async fn close_app(&self) -> Result<UpdateStatus, String> {
-        if let Some(reason) = &self.lock().disabled {
-            return Err(reason.clone());
-        }
-        let _turn = self.turn.lock().await;
-
-        let waiting = blocking(latest_update).await?;
-        let waiting = waiting.filter(|(phase, ..)| *phase == UpdatePhase::Claimed);
-        let Some((_, target, bundle)) = waiting else {
-            return Err("No update waits for Vertebrae to close".to_string());
-        };
-        if bundle.reopen_app {
-            return Ok(self.status());
-        }
-
-        let version = target.version;
-        let paused = match self.pause().await {
-            Ok(paused) => paused,
-            Err(reason) => {
-                self.lock().progress = Some(UpdateProgress::Waiting { version, reason });
-                let work = match reason {
-                    ActiveWork::WorkflowStep => "a workflow step",
-                    ActiveWork::Chat | ActiveWork::OpenApp => "a chat",
-                };
-                return Err(format!("The update cannot start while {work} is running"));
-            }
-        };
-        blocking(expect_app_to_close).await?;
-        {
-            let mut state = self.lock();
-            state.closing = Some(paused);
-            state.progress = Some(UpdateProgress::Installing { version });
         }
         self.wake.notify_one();
         Ok(self.status())
@@ -308,16 +257,15 @@ impl Updates {
         };
         if phase.is_terminal() {
             if bundle.reopen_app {
-                if blocking(is_being_applied).await? {
-                    return Ok(IDLE_POLL);
+                let ended = !blocking(is_being_applied).await?;
+                if !ended || !blocking(reopen_closed_app).await? {
+                    return Ok(RESTART_POLL);
                 }
-                // The process that installed the update did not get to it.
-                blocking(reopen_closed_app).await?;
             }
             self.check().await;
             return Ok(CHECK_INTERVAL);
         }
-        self.finish(phase, target, bundle).await
+        self.finish(phase, target).await
     }
 
     async fn find_update(&self) -> Result<Option<BundleRelease>, String> {
@@ -414,14 +362,8 @@ impl Updates {
     }
 
     /// Install the recorded update, or wait for what it would interrupt.
-    async fn finish(
-        &self,
-        phase: UpdatePhase,
-        target: DaemonRelease,
-        bundle: BundleUpdate,
-    ) -> Result<Duration, String> {
+    async fn finish(&self, phase: UpdatePhase, target: DaemonRelease) -> Result<Duration, String> {
         let version = target.version.clone();
-        let turn = self.turn.lock().await;
         if blocking(is_being_applied).await? {
             self.lock().progress = None;
             return Ok(IDLE_POLL);
@@ -434,28 +376,10 @@ impl Updates {
             return Ok(Duration::ZERO);
         }
 
-        let closing = self.lock().closing.take();
-        let app_closes = bundle.reopen_app || closing.is_some();
-        let paused = match closing {
-            Some(paused) => Ok(paused),
-            None => self.pause().await,
-        };
-        drop(turn);
-        let ready = match paused {
-            Ok(paused) => self
-                .app_closed(bundle.installation, app_closes)
-                .await?
-                .then_some(paused)
-                .ok_or(ActiveWork::OpenApp),
-            Err(reason) => Err(reason),
-        };
-        let paused = match ready {
+        let paused = match self.pause().await {
             Ok(paused) => paused,
             Err(reason) => {
                 self.lock().progress = Some(UpdateProgress::Waiting { version, reason });
-                if app_closes && phase == UpdatePhase::Claimed {
-                    blocking(reopen_closed_app).await?;
-                }
                 return Ok(IDLE_POLL);
             }
         };
@@ -474,29 +398,13 @@ impl Updates {
         let error = applied
             .err()
             .unwrap_or_else(|| "The installation ended early".to_string());
-        if app_closes && recorded == Some(UpdatePhase::Claimed) {
-            // Nothing changed. The user gets the app back, and the reason.
+        if recorded == Some(UpdatePhase::Claimed) {
+            // Nothing changed. The user learns why, and can approve it again.
             blocking(move || cancel_waiting_update(&error)).await?;
             self.lock().progress = None;
             return Ok(Duration::ZERO);
         }
         Err(error)
-    }
-
-    /// Whether the app is closed. One that `closes` now gets time for it.
-    async fn app_closed(&self, installation: Installation, closes: bool) -> Result<bool, String> {
-        let limit = if closes { CLOSE_LIMIT } else { Duration::ZERO };
-        let started = tokio::time::Instant::now();
-        loop {
-            let installation = installation.clone();
-            if !blocking(move || installation.is_open()).await? {
-                return Ok(true);
-            }
-            if started.elapsed() >= limit {
-                return Ok(false);
-            }
-            tokio::time::sleep(CLOSE_POLL).await;
-        }
     }
 
     fn is_update(&self, target: &DaemonRelease) -> bool {
@@ -533,6 +441,10 @@ fn recorded_progress() -> UpdateProgress {
     };
 
     let version = target.version;
+    if phase.is_terminal() && bundle.reopen_app {
+        let reason = ActiveWork::OpenApp;
+        return UpdateProgress::Waiting { version, reason };
+    }
     let reason = bundle.failure.unwrap_or_default();
     match phase {
         UpdatePhase::Done => UpdateProgress::Installed { version },

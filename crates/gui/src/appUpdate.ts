@@ -20,34 +20,36 @@ export function isUnfinished(progress: UpdateProgress): boolean {
   }
 }
 
-/** What an update needs from the user, if anything. */
-export type UpdateRequest = { kind: "install" | "restart"; version: string };
-
-export function updateRequest(status: UpdateStatus): UpdateRequest | null {
-  const { available, progress } = status;
-  if (progress.state === "waiting" && progress.reason === "open_app") {
-    return { kind: "restart", version: progress.version };
-  }
-  if (!available || isUnfinished(progress)) return null;
-  return { kind: "install", version: available.version };
+/** The version the user can install now, if any. */
+export function offeredVersion({ available, progress }: UpdateStatus): string | null {
+  return available && !isUnfinished(progress) ? available.version : null;
 }
 
-const REQUEST_NOTICES = {
-  install: "is available. Install it in Settings > Updates.",
-  restart: "is ready. Restart Vertebrae in Settings > Updates to install it.",
-};
+/** The installed version that this app has to restart for, if any. */
+export function restartVersion({ progress }: UpdateStatus): string | null {
+  return progress.state === "waiting" && progress.reason === "open_app"
+    ? progress.version
+    : null;
+}
 
-export function noticeUpdateRequest({ kind, version }: UpdateRequest): void {
-  noticeOnce(
-    `app-update-${kind}-${version}`,
-    `Vertebrae ${version} ${REQUEST_NOTICES[kind]}`,
-    "info"
-  );
+/** Why the last update did not succeed, unless its version runs by now. */
+export function updateFailure({ version, progress }: UpdateStatus): string | null {
+  if (progress.state === "held") {
+    return `Vertebrae ${progress.version} is installed, but did not prove to work: ${progress.reason}.`;
+  }
+  if (progress.state !== "failed" && progress.state !== "rolled_back") return null;
+  if (progress.version === version) return null;
+
+  const outcome =
+    progress.state === "failed"
+      ? "nothing was installed"
+      : "the previous version was restored";
+  return `The update to ${progress.version} failed, and ${outcome}: ${progress.reason}.`;
 }
 
 /**
- * Close the app for its update, and let the daemon open it again. It stays open
- * when work could not be saved, or when the daemon cannot install now.
+ * Close the app, which the daemon then opens again as the installed version. It
+ * stays open when work could not be saved.
  */
 export async function restartForUpdate(): Promise<void> {
   try {
@@ -57,7 +59,6 @@ export async function restartForUpdate(): Promise<void> {
       `Your open tabs and drafts could not be saved: ${errorMessage(error)}`
     );
   }
-  await unwrapCommand(commands.closeAppForUpdate());
   await unwrapCommand(commands.quitApplication());
 }
 
@@ -76,7 +77,8 @@ export interface ReconcileUpdateOptions {
 
 /**
  * Finish what an updater from before daemon-managed updates left behind, and
- * tell the user what is left to do. This never relaunches the app.
+ * tell the user what is left to do, or that a daemon of another release runs.
+ * This never relaunches the app.
  */
 export async function reconcileUpdateAfterRestart(
   options: ReconcileUpdateOptions = {}

@@ -54,7 +54,7 @@ pub enum ServiceStatus {
 pub enum ServiceRelaunch {
     /// The daemon was not registered, so no start or install command ran.
     NotRegistered,
-    /// The registered service was relaunched and reached the running state.
+    /// The registered service is running, and was started if it was not.
     Restarted { pid: u32 },
 }
 
@@ -214,6 +214,36 @@ pub fn relaunch_service_if_registered() -> Result<ServiceRelaunch, InstallerErro
     {
         Err(InstallerError::UnsupportedPlatform)
     }
+}
+
+/// Start the registered daemon if it is stopped, and leave a running one alone.
+///
+/// Like [`relaunch_service_if_registered`], this never registers the service.
+pub fn start_service_if_stopped() -> Result<ServiceRelaunch, InstallerError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::start_service_if_stopped()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::start_service_if_stopped()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Err(InstallerError::UnsupportedPlatform)
+    }
+}
+
+/// `start` must do nothing when the service started by itself meanwhile.
+pub(crate) fn start_stopped_service_with(
+    mut status: impl FnMut() -> Result<ServiceStatus, InstallerError>,
+    start: impl FnMut() -> Result<(), InstallerError>,
+    wait: impl FnMut(),
+) -> Result<ServiceRelaunch, InstallerError> {
+    if let ServiceStatus::Running { pid } = status()? {
+        return Ok(ServiceRelaunch::Restarted { pid });
+    }
+    relaunch_registered_service_with(status, start, wait)
 }
 
 pub(crate) fn relaunch_registered_service_with<Status, Relaunch, Wait>(
@@ -445,6 +475,37 @@ mod tests {
         assert_eq!(restart_calls.get(), 1);
         assert_eq!(checks.get(), 3);
         assert_eq!(waits.get(), 1);
+    }
+
+    #[test]
+    fn only_a_stopped_registered_service_is_started() {
+        let running = ServiceStatus::Running { pid: 7 };
+        let stopped = ServiceStatus::Loaded {
+            last_exit_status: 0,
+        };
+        for (before, starts, expected) in [
+            (running, 0, ServiceRelaunch::Restarted { pid: 7 }),
+            (stopped, 1, ServiceRelaunch::Restarted { pid: 8 }),
+            (ServiceStatus::NotLoaded, 0, ServiceRelaunch::NotRegistered),
+        ] {
+            let started = Cell::new(0);
+            let outcome = start_stopped_service_with(
+                || {
+                    Ok(if started.get() > 0 {
+                        ServiceStatus::Running { pid: 8 }
+                    } else {
+                        before.clone()
+                    })
+                },
+                || {
+                    started.set(started.get() + 1);
+                    Ok(())
+                },
+                || {},
+            )
+            .unwrap();
+            assert_eq!((outcome, started.get()), (expected, starts));
+        }
     }
 
     #[test]

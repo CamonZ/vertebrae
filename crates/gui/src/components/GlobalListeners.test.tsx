@@ -19,6 +19,7 @@ const mockUseGateChatSync = vi.fn();
 const mockUseChatCatalogSync = vi.fn();
 const mockUseChatWorkspacePersistence = vi.fn();
 const mockUseUpdateNotices = vi.fn();
+const mockUseRestartForUpdate = vi.fn();
 
 vi.mock("../hooks/useCatalogProjection", () => ({
   useCatalogProjection: () => mockUseChatCatalogSync(),
@@ -33,6 +34,9 @@ vi.mock("../hooks/useChatWorkspacePersistence", () => ({
 vi.mock("../hooks/useAppUpdate", () => ({
   useUpdateNotices: () => {
     mockUseUpdateNotices();
+  },
+  useRestartForUpdate: () => {
+    mockUseRestartForUpdate();
   },
 }));
 

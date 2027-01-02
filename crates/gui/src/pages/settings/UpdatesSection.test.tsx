@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UpdateProgress, UpdateStatus } from "../../bindings";
 import { commands } from "../../bindings";
 import { flushChatWorkspacePersistence } from "../../chat/chatWorkspacePersistence";
-import { useUpdateNotices } from "../../hooks/useAppUpdate";
+import { useRestartForUpdate, useUpdateNotices } from "../../hooks/useAppUpdate";
 import { useNotificationStore } from "../../stores";
 import { initialLocalBackendUpdateState } from "../../stores/localBackendUpdateStore";
 import { EVERY_PROGRESS, OFFER, updateStatus } from "../../test/updateStatus";
@@ -26,13 +26,13 @@ const version = OFFER.version;
 /** A little more than the time between two looks at an idle daemon. */
 const POLL_MS = 15_100;
 const installUpdate = vi.spyOn(commands, "installUpdate");
-const closeAppForUpdate = vi.spyOn(commands, "closeAppForUpdate");
 const quitApplication = vi.spyOn(commands, "quitApplication");
 const checkForUpdate = vi.spyOn(commands, "checkForUpdate");
 const readStatus = vi.spyOn(commands, "updateStatus");
 
 function App() {
   useUpdateNotices();
+  useRestartForUpdate();
   const ignore = () => {};
   return (
     <UpdatesSection
@@ -73,10 +73,6 @@ describe("UpdatesSection", () => {
     readStatus.mockImplementation(() => ok(daemon));
     checkForUpdate.mockImplementation(() => ok(daemon));
     quitApplication.mockImplementation(() => ok(null));
-    closeAppForUpdate.mockImplementation(() => {
-      daemon = { ...daemon, progress: { state: "installing", version } };
-      return ok(daemon);
-    });
     installUpdate.mockImplementation((wanted) => {
       const progress: UpdateProgress = {
         state: "downloading", version: wanted, received_bytes: 0, total_bytes: 90_000_000,
@@ -90,7 +86,7 @@ describe("UpdatesSection", () => {
     vi.useRealTimers();
   });
 
-  it("goes from the check to the restart through the daemon", async () => {
+  it("goes from the check to one restart without another click", async () => {
     await open();
     expect(screen.getByTestId("settings-app-current")).toHaveTextContent(/0\.3\.0.*aaaaaaa/);
     expect(screen.getByTestId("settings-updates-current")).toBeVisible();
@@ -110,13 +106,25 @@ describe("UpdatesSection", () => {
     await pass(1_100);
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
 
-    daemon = { ...daemon, progress: { state: "waiting", version, reason: "open_app" } };
+    daemon = { ...daemon, progress: { state: "installing", version } };
     await pass(1_100);
+    expect(screen.getByTestId("settings-update-installing")).toBeVisible();
+
+    // The daemon is replaced now, and does not answer.
+    readStatus.mockImplementation(() => refuse("connection refused"));
+    await pass(3_000);
     expect(quitApplication).not.toHaveBeenCalled();
-    await click("settings-restart-for-update");
-    await pass(0);
+    expect(screen.getByTestId("settings-updates-replacing")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    readStatus.mockImplementation(() => ok(daemon));
+    daemon = updateStatus({ version, build: OFFER.build, progress: { state: "waiting", version, reason: "open_app" } });
+    await pass(1_100);
+    expect(screen.getByTestId("settings-update-restarting")).toBeVisible();
+    await pass(5_000);
+    expect(flushChatWorkspacePersistence).toHaveBeenCalledTimes(1);
     expect(quitApplication).toHaveBeenCalledTimes(1);
-    expect(messages()).toHaveLength(2);
+    expect(messages()).toHaveLength(1);
   });
 
   it("shows an update that the command line started, and its result", async () => {
@@ -148,49 +156,38 @@ describe("UpdatesSection", () => {
     expect(screen.getByTestId("settings-update-installing")).toBeVisible();
   });
 
-  it("stays open and says why when work could not be saved", async () => {
-    daemon = updateStatus({ progress: { state: "waiting", version, reason: "open_app" } });
+  it("stays open and says why until work can be saved", async () => {
+    daemon = updateStatus({ version, progress: { state: "waiting", version, reason: "open_app" } });
     vi.mocked(flushChatWorkspacePersistence).mockRejectedValue(new Error("the disk is full"));
     await open();
-
-    await click("settings-restart-for-update");
-    await pass(0);
-    expect(screen.getByTestId("settings-update-action-failed")).toHaveTextContent("could not be saved: the disk is full");
-    expect(screen.getByTestId("settings-restart-for-update")).toBeEnabled();
-    expect(quitApplication).not.toHaveBeenCalled();
-  });
-
-  it("stays open and shows what started meanwhile when the daemon refuses", async () => {
-    daemon = updateStatus({ progress: { state: "waiting", version, reason: "open_app" } });
-    await open();
-    closeAppForUpdate.mockImplementation(() => {
-      daemon = updateStatus({ progress: { state: "waiting", version, reason: "chat" } });
-      return refuse("The update cannot start while a chat is running");
-    });
-
-    await click("settings-restart-for-update");
-    await pass(0);
-    expect(screen.getByTestId("settings-update-action-failed")).toHaveTextContent(/while a chat is running\.$/);
-    expect(screen.getByTestId("settings-update-waiting")).toHaveTextContent("running chats end");
+    await pass(5_000);
+    expect(screen.getByTestId("settings-update-restart-failed")).toHaveTextContent("could not be saved: the disk is full.");
+    expect(messages()).toEqual([expect.stringContaining("the disk is full")]);
     expect(quitApplication).not.toHaveBeenCalled();
 
-    daemon = updateStatus({ progress: { state: "waiting", version, reason: "open_app" } });
-    await pass(1_100);
-    expect(screen.queryByTestId("settings-update-action-failed")).toBeNull();
-    expect(screen.getByTestId("settings-restart-for-update")).toBeEnabled();
+    vi.mocked(flushChatWorkspacePersistence).mockResolvedValue();
+    await pass(2_100);
+    expect(quitApplication).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("settings-update-restart-failed")).toBeNull();
   });
 
-  it("offers at most one action in every state, and names every failure", async () => {
+  it("restarts only when that is all that is left, and names every failure", async () => {
     for (const progress of EVERY_PROGRESS) {
-      daemon = updateStatus({ available: OFFER, progress });
+      vi.clearAllMocks();
+      resetApplicationNoticesForTests();
+      useNotificationStore.setState({ notifications: [] });
+      daemon = updateStatus({ progress });
       await open();
 
-      const actions = ["settings-install-update", "settings-restart-for-update"].filter(
-        (id) => screen.queryByTestId(id) !== null
-      );
-      expect(actions.length, progress.state).toBeLessThanOrEqual(1);
-      if (["failed", "rolled_back", "held"].includes(progress.state)) {
+      const restarts = progress.state === "waiting" && progress.reason === "open_app";
+      expect(quitApplication, progress.state).toHaveBeenCalledTimes(restarts ? 1 : 0);
+
+      const failed = ["failed", "rolled_back", "held"].includes(progress.state);
+      expect(screen.queryAllByRole("alert"), progress.state).toHaveLength(failed ? 1 : 0);
+      expect(messages(), progress.state).toHaveLength(failed ? 1 : 0);
+      if (failed) {
         expect(screen.getByRole("alert")).toHaveTextContent("the disk is full");
+        expect(messages()[0]).toContain("the disk is full");
       }
       cleanup();
     }

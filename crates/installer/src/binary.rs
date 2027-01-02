@@ -32,19 +32,21 @@ pub fn install_binary(name: &str, source_path: &Path) -> Result<PathBuf, Install
         reason: e.to_string(),
     })?;
 
+    let staged = data_dir.join(name);
+    copy_binary_to_staged_path(source_path, &staged)?;
+    link_binary(name, &staged)?;
+
+    Ok(staged)
+}
+
+/// Point the user's link for `name` at the installed binary `staged`.
+pub(crate) fn link_binary(name: &str, staged: &Path) -> Result<(), InstallerError> {
     let bin_dir = bin_dir()?;
     fs::create_dir_all(&bin_dir).map_err(|e| InstallerError::CreateDir {
         path: bin_dir.clone(),
         reason: e.to_string(),
     })?;
-
-    let staged = data_dir.join(name);
-    copy_binary_to_staged_path(source_path, &staged)?;
-
-    let link = symlink_path(name)?;
-    replace_symlink(&link, &staged)?;
-
-    Ok(staged)
+    replace_symlink(&symlink_path(name)?, staged)
 }
 
 /// An all-or-nothing activation of GUI-managed binaries.

@@ -1,16 +1,10 @@
 //! Thin Tauri bootstrap and OS-service adapter over
 //! [`vertebrae_installer::daemon_control`].
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-#[cfg(target_os = "macos")]
-use std::time::Duration;
 
 use vertebrae_installer::daemon_control;
-use vertebrae_installer::{
-    DaemonCallbacks, DaemonRelease, InstallerError, StartupDaemonRegistration,
-};
+use vertebrae_installer::DaemonRelease;
 
 use crate::commands::CommandError;
 
@@ -19,6 +13,8 @@ pub use vertebrae_installer::daemon_control::{
 };
 
 const TARGET_TRIPLE: &str = env!("TAURI_ENV_TARGET_TRIPLE");
+const START_ATTEMPTS: u8 = 3;
+const START_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 static SERVICE_CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn worktree_script() -> PathBuf {
@@ -41,8 +37,18 @@ pub(crate) fn service_state() -> Result<crate::install::ServiceState, CommandErr
     daemon_control::service_state_for_script(&worktree_script()).map_err(failure)
 }
 
+/// Start the daemon if it is stopped, and try again what failed for the moment.
 pub(crate) fn ensure_local_daemon_running() -> Result<(), String> {
-    daemon_control::ensure_daemon_running(&worktree_script(), TARGET_TRIPLE, &SERVICE_CHANGE)
+    let script = worktree_script();
+    let ensure = || daemon_control::ensure_daemon_running(&script, TARGET_TRIPLE, &SERVICE_CHANGE);
+    for _ in 1..START_ATTEMPTS {
+        let Err(error) = ensure() else {
+            return Ok(());
+        };
+        log::warn!("[STARTUP] Checking the local daemon again: {error}");
+        std::thread::sleep(START_RETRY_INTERVAL);
+    }
+    ensure()
 }
 
 #[tauri::command]
@@ -84,62 +90,6 @@ pub(crate) fn app_release() -> DaemonRelease {
     DaemonRelease::current(vertebrae_installer::release_identity!())
 }
 
-/// Service control for replacing the daemon that `registration` describes.
-pub(crate) fn replacement_callbacks(
-    registration: StartupDaemonRegistration,
-) -> Result<DaemonCallbacks<'static>, InstallerError> {
-    let start = Rc::new(RefCell::new(daemon_control::ServiceReplacer::new(
-        registration,
-    )?));
-    let stop = Rc::clone(&start);
-    Ok(DaemonCallbacks {
-        drain_detached: if should_drain_detached(registration) {
-            Box::new(drain_detached_daemon_for_recovery)
-        } else {
-            Box::new(|| Ok(()))
-        },
-        start: Box::new(move |release| start.borrow_mut().start(release)),
-        stop: Box::new(move || stop.borrow_mut().stop()),
-        stored_schema: Box::new(|| {
-            vertebrae_installer::chat_store::stored_schema(&vertebrae_installer::data_dir()?)
-        }),
-    })
-}
-
-fn should_drain_detached(registration: StartupDaemonRegistration) -> bool {
-    matches!(registration, StartupDaemonRegistration::InstalledUnloaded)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn drain_detached_daemon_for_recovery() -> Result<(), InstallerError> {
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn drain_detached_daemon_for_recovery() -> Result<(), InstallerError> {
-    let lock_path =
-        vertebrae_installer::data_dir()?.join(vertebrae_installer::DAEMON_HOST_LOCK_FILENAME);
-    vertebrae_installer::drain_detached_daemon_with(
-        || vertebrae_installer::host_lock_is_free(&lock_path),
-        || {
-            let socket_path = vertebrae_installer::daemon_probe::resolve_socket_path(
-                &vertebrae_installer::data_dir()?,
-            );
-            let peer = vertebrae_installer::daemon_probe::identify_daemon_peer(
-                &socket_path,
-                Duration::from_secs(1),
-            )
-            .map_err(|e| InstallerError::ServiceHealth {
-                reason: format!("Failed probing {}: {e}", socket_path.display()),
-            })?;
-            daemon_control::validate_detached_daemon_peer(peer.pid, peer.uid)
-        },
-        daemon_control::send_sigterm_to_pid,
-        daemon_control::process_is_alive,
-        || std::thread::sleep(Duration::from_millis(250)),
-    )
-}
-
 /// Read the loopback discovery descriptor written by `vtb-daemon` at
 /// `<daemon_data_dir>/ipc/local-server.json`.
 #[tauri::command]
@@ -162,17 +112,6 @@ where
 mod tests {
     use super::*;
     use vertebrae_installer::ServiceRelaunch;
-
-    #[test]
-    fn detached_daemon_drain_runs_only_for_installed_unloaded_registration() {
-        assert!(!should_drain_detached(
-            StartupDaemonRegistration::NotRegistered
-        ));
-        assert!(!should_drain_detached(StartupDaemonRegistration::Loaded));
-        assert!(should_drain_detached(
-            StartupDaemonRegistration::InstalledUnloaded
-        ));
-    }
 
     fn fake_daemon(dir: &Path, script: &str) -> PathBuf {
         vertebrae_test_executables::fake_executable(dir, "vtb-daemon", script).unwrap()

@@ -5,7 +5,7 @@ import { Modal } from "../components/molecules/Modal";
 import { SettingsNavTree } from "../components/settings/SettingsNavTree";
 import { SharedConfigSettings, type ConfigSection } from "../components/settings/SharedConfigSettings";
 import { VertebraeModelSettings } from "../components/settings/vertebraeModel/VertebraeModelSettings";
-import { updateRequest } from "../appUpdate";
+import { offeredVersion } from "../appUpdate";
 import { useUpdateStatus } from "../hooks/useAppUpdate";
 import { useLocalBackendUpdateStore, type LocalBackendUpdateInfo, type LocalBackendUpdateState } from "../stores/localBackendUpdateStore";
 import { MachineSetupChecklist } from "../machineSetup/MachineSetupChecklist";
@@ -155,7 +155,7 @@ export function SettingsPage({ onApproveLocalBackendUpdate }: SettingsPageProps 
     if (configDirty) setPendingSection(section);
     else setActiveSection(section);
   };
-  const updateIsAvailable = (updateStatus && updateRequest(updateStatus) !== null) || backend.update !== null;
+  const updateIsAvailable = (updateStatus && offeredVersion(updateStatus) !== null) || backend.update !== null;
   const approveBackendUpdate = onApproveLocalBackendUpdate ?? ((u: LocalBackendUpdateInfo) => { void applyApprovedLocalBackendUpdate(u); });
 
   return (

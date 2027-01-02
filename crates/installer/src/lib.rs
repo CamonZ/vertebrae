@@ -66,7 +66,7 @@ pub use paths::{
 pub use release::{BinaryRelease, DaemonRelease, ReleaseIdentity, inspect_daemon_binary};
 pub use rollback::{
     DaemonCallbacks, RefreshScope, ReleasePlan, RollbackProof, TargetExposure,
-    finish_startup_refresh, guard_bundled_components, guard_installed_components,
+    guard_bundled_components, guard_installed_components, replace_installed_tools,
 };
 pub use service::{
     LAUNCHD_LABEL, SYSTEMD_UNIT_NAME, ServiceInstallReport, ServiceRelaunch, ServiceStatus,
@@ -79,7 +79,6 @@ pub use update_machine::{
     RecoveryTraceWriter, RestartedApp, StartupDaemonRegistration, UpdateJournalStore,
     UpdateMachineState, UpdatePhase, UpdatePreconditions, UpdateRecoveryNotice,
     UpdateTransactionMachine, WorkspaceItem, consume_restart_reservation,
-    default_update_journal_dir, drain_detached_daemon_with, execute_approved_update_transaction,
-    host_lock_is_free, inspect_daemon_registration, inspect_startup_daemon_registration,
-    reconcile_post_restart_journal,
+    default_update_journal_dir, execute_approved_update_transaction, host_lock_is_free,
+    inspect_daemon_registration, reconcile_post_restart_journal,
 };

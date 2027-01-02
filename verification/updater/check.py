@@ -20,6 +20,8 @@ def check(label, config, violation=None, module="Recovery"):
     expected = (12, "invariant", violation) if violation else (0, "ok", None)
     if violation in ("Progress", "Completes"):
         expected = (13, "liveness", violation)
+    if violation == "StartupKeepsDaemon":
+        expected = (13, "action-property", violation)
     if (run.returncode, data["status"], data.get("name")) != expected:
         raise RuntimeError(f"{label}: {run.returncode} {run.stdout[:800]}")
     print(label, data["distinct"], data.get("name", "ok"))
@@ -68,6 +70,6 @@ check("legacy restore", upgrade("legacy"), "NoIncompatibleRestore", "Upgrade")
 for bug, invariant in {
     "race": "NoIncompatibleRestore", "noguard": "NoIncompatibleRestore",
     "skip": "NoUnverifiedTarget", "unlocked": "OneOwner", "forget": "TargetKept",
-    "unfair": "Completes",
+    "eager": "StartupKeepsDaemon", "unfair": "Completes",
 }.items():
     check(f"upgrade {bug}", upgrade(bug), invariant, "Upgrade")

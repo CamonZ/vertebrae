@@ -1509,8 +1509,9 @@ rules live in `machineReadiness` (`src/machineSetup/machineChecklist.ts`): the
 machine is ready when every required tool is installed at the symlink path we
 manage or resolvable on `$PATH`, and the shared config has a backend URL and
 API token. Agents, skills, the optional scorer, and a managed binary's
-`needs_refresh` flag never bring the checklist back; stale managed binaries are
-refreshed silently. A failed tools probe does not block an already-working
+`needs_refresh` flag never bring the checklist back. Stale managed binaries are
+refreshed silently, but
+[never while a daemon runs](update-recovery.md#when-the-app-starts). A failed tools probe does not block an already-working
 install.
 
 Once the machine is ready, `ProjectGuard` keeps the URL on the page and shows a
@@ -1559,11 +1560,14 @@ The GUI neither looks for releases nor installs them. The
 what it says, like `vtb upgrade` does. `hooks/useAppUpdate.ts` asks for the
 status every 15 seconds, and every second while an update is unfinished.
 
-Settings > Updates offers **Install update**. Once only the open app is in the
-way, it offers **Restart to update**, which saves open tabs and unsent drafts
-before the app quits. When something cannot be saved, the app stays open and
-says why. An available release and a wanted restart each add one notification,
-and a badge in the sidebar.
+Settings > Updates offers **Install update**, the only click an update needs.
+The app stays open while files and the daemon are replaced. When the daemon then
+reports `open_app`, `useRestartForUpdate` saves open tabs and unsent drafts and
+quits the app, which
+[the daemon opens again](update-recovery.md#restarting-the-app). When something
+cannot be saved, the app stays open, says why and tries again. An available
+release, a failed update and a delayed restart each add one notification. An
+available release also adds a badge in the sidebar.
 
 Images of the local backend are not part of a release. The GUI checks for them
 at the start and every 15 minutes (`localBackendUpdate.ts`).

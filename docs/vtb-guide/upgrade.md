@@ -18,9 +18,10 @@ vtb upgrade install
 vtb upgrade status --json
 ```
 
-`install` downloads the release, then waits until no chat or workflow step runs
-and the Desktop app is closed. It prints each stage to standard error, keeps
-waiting while the daemon restarts, and ends with the version that then runs.
+`install` downloads the release, then waits until no chat or workflow step runs.
+It prints each stage to standard error, keeps waiting while the daemon restarts,
+and ends with the version that then runs. An open Desktop app keeps running
+meanwhile and [restarts last](../update-recovery.md#restarting-the-app).
 
 Stopping the command does not stop the update. Run it again to follow the same
 update, also when it was started in the app. A second one is never installed
