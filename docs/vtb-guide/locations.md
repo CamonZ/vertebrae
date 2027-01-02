@@ -205,11 +205,31 @@ the requirements or resources behind a reason:
 | `checkout_not_ready` | No available checkout; `checkout` has the details |
 | `location_draining` | Takes no new work |
 | `missing_capability` | Does not meet a requirement |
+| `missing_execution_profile` | Cannot launch the steps in `blocking_steps` |
 | `placement_policy_unmet` | Does not meet the [requirements](#requiring-something-of-a-machine) of the project or the ticket |
 | `location_degraded` | Reports that something it offers is not working |
 | `location_saturated` | Runs as many steps as its limit allows |
 | `resources_unknown` | Has not lately reported the resources asked for |
 | `insufficient_resources` | Has too little left of them |
+
+Each of the `blocking_steps` has the `workflow_name`, `step_name`, `provider`,
+`harness` and `model` it needs, and a `problem`:
+
+| `problem` | What to do at the location |
+|---|---|
+| `missing` | Add the provider to `config.toml`, with the harness that the step names |
+| `unavailable` | Install the provider's CLI or agent, set its key, or sign in with it |
+| `unknown` | Wait for the next check. If it stays, update the CLI or agent, or run it there to see why it does not answer |
+| `stale` | Wait for the daemon's next report, or reconnect it |
+| `operation_unsupported` | Choose another provider for the step. Only `typesafe` providers run structured inference, and they run nothing else |
+| `model_unsupported` | Add the model to the provider's profile, or choose another for the step |
+
+```text
+  blocked    studio: cannot launch Ticket / Review: antigravity_wf through acp is not set up there
+```
+
+Changes to `config.toml` and sign-ins count within half a minute. See
+[What a location can launch](../architecture.md#what-a-location-can-launch).
 
 `excluded` lists the excluded locations. `candidates` is an estimate from the last
 reports without limits or resources. Prefer `decisions`.
@@ -218,7 +238,8 @@ After a change, `results` has the `outcome` of each task: `saved`, `refused`
 (with a `reason`), `not_sent` or `unconfirmed`.
 
 In the GUI, the location under a task's properties opens the same choices for
-the task, its open children and any task you add.
+the task, its open children and any task you add. Below it stands what keeps the task
+from starting, also during a run whose remaining steps no location can launch.
 
 ## Requiring something of a machine
 

@@ -19,6 +19,7 @@ use vertebrae_sacrum_client::{CapabilityChecks, ResourceLimits};
 
 use crate::helpers::{ProviderBinaries, ProviderDiscoveryDiagnostics};
 use crate::host_platform::HostPlatform;
+use crate::logins::Logins;
 
 /// The startup-discovered state for one built-in provider harness.
 #[derive(Debug, Clone)]
@@ -48,6 +49,7 @@ pub struct DaemonCapabilities {
     pub resource_limits: Option<ResourceLimits>,
     /// The owner's own checks; `None` while `config.toml` cannot be read.
     pub capability_checks: Option<CapabilityChecks>,
+    pub logins: Arc<Logins>,
 }
 
 impl fmt::Debug for DaemonCapabilities {
@@ -79,6 +81,10 @@ impl fmt::Debug for DaemonCapabilities {
             .field("provider_profiles", &self.provider_profiles)
             .finish()
     }
+}
+
+pub(crate) fn environment_holds(name: &str) -> bool {
+    std::env::var(name.trim()).is_ok_and(|value| !value.trim().is_empty())
 }
 
 fn redacted_base_url(base_url: &Option<String>) -> Option<String> {
@@ -129,6 +135,7 @@ impl DaemonCapabilities {
             provider_config_path: None,
             resource_limits: Some(ResourceLimits::default()),
             capability_checks: Some(CapabilityChecks::default()),
+            logins: Arc::default(),
         }
     }
 
@@ -295,7 +302,7 @@ impl DaemonCapabilities {
         profile: &ProviderProfile,
     ) -> Result<(), String> {
         if let Some(name) = profile.required_credential_env()
-            && std::env::var(name).map_or(true, |value| value.trim().is_empty())
+            && !environment_holds(name)
         {
             return Err(format!(
                 "provider '{id}' credential is not configured; set {name} in the environment or api_key in [providers.{id}]"

@@ -113,6 +113,9 @@ struct Sacrum {
     checkouts: Vec<Value>,
     /// Replaces the decision about a location: its reason and what is unmet.
     decided: BTreeMap<usize, (Option<&'static str>, Vec<&'static str>)>,
+    /// The steps behind a missing execution profile. None for a server that
+    /// has no such field.
+    blocking_steps: Option<Vec<BlockingStep>>,
 }
 
 impl Sacrum {
@@ -130,6 +133,7 @@ impl Sacrum {
             require_capabilities: true,
             checkouts: vec![checkout(MAC), checkout(LINUX)],
             decided: BTreeMap::new(),
+            blocking_steps: Some(Vec::new()),
         }
     }
 
@@ -163,7 +167,10 @@ impl Sacrum {
             .filter(|(at, _)| task.owner.is_none_or(|owner| owner == **at))
             .filter(|(at, _)| task.pin.is_none_or(|pin| pin == **at))
             .map(|(at, (reason, unmet))| {
-                json!({ "daemon_id": daemon(*at), "reason": reason, "unmet": unmet })
+                json!({
+                    "daemon_id": daemon(*at), "reason": reason, "unmet": unmet,
+                    "blocking_steps": self.blocking_steps.as_deref().unwrap_or_default(),
+                })
             })
             .collect();
         json!(rows)
@@ -183,6 +190,12 @@ impl Sacrum {
                 Ok(()) => json!({ "data": { "update_task": { "id": variables["id"] } } }),
                 Err(message) => json!({ "errors": [{ "message": message }] }),
             };
+        }
+
+        let asks_for_steps = body["query"].as_str().unwrap().contains("blocking_steps");
+        if asks_for_steps && self.blocking_steps.is_none() {
+            let message = "Cannot query field \"blocking_steps\" on type \"PlacementDecision\".";
+            return json!({ "errors": [{ "message": message }] });
         }
 
         let mut data = Map::from_iter([("daemons".to_string(), json!(self.hosts))]);
@@ -629,6 +642,7 @@ fn a_location_is_eligible_exactly_when_sacrum_has_no_reason_against_it(tc: TestC
         Some("location_offline"),
         Some("location_draining"),
         Some("missing_capability"),
+        Some("missing_execution_profile"),
         Some("location_degraded"),
         Some("location_saturated"),
         Some("resources_unknown"),
@@ -743,4 +757,64 @@ async fn a_checkout_that_is_not_ready_is_explained_by_what_the_owner_can_do() {
             assert_eq!(placement.candidates[MAC].obstacles, expected);
         }
     }
+}
+
+fn blocking_step(problem: LaunchProblem) -> BlockingStep {
+    BlockingStep {
+        task_id: task_id(0),
+        workflow_id: Uuid::from_u128(0x40),
+        workflow_name: Some("Ticket".into()),
+        step_id: Uuid::from_u128(0x50),
+        step_name: Some("Implement".into()),
+        operation: "llm_inference".into(),
+        harness: Some("acp".into()),
+        provider: Some("antigravity_wf".into()),
+        model: None,
+        problem,
+    }
+}
+
+#[tokio::test]
+async fn a_location_that_cannot_launch_a_step_names_it() {
+    for (code, problem) in [
+        ("missing", LaunchProblem::Missing),
+        ("unavailable", LaunchProblem::Unavailable),
+        ("unknown", LaunchProblem::Unknown),
+        ("stale", LaunchProblem::Stale),
+        ("operation_unsupported", LaunchProblem::OperationUnsupported),
+        ("model_unsupported", LaunchProblem::ModelUnsupported),
+    ] {
+        assert_eq!(json!(problem), json!(code));
+
+        let steps = vec![blocking_step(problem)];
+        let mut sacrum = Sacrum::new(vec![TaskState::default()]);
+        sacrum
+            .decided
+            .insert(MAC, (Some("missing_execution_profile"), vec![]));
+        sacrum.blocking_steps = Some(steps.clone());
+
+        let placement = placement(sacrum).await;
+
+        assert_eq!(
+            placement.candidates[MAC].obstacles,
+            [Obstacle::CannotLaunch { steps }]
+        );
+    }
+
+    let tomorrow: LaunchProblem = serde_json::from_value(json!("on_fire")).unwrap();
+    assert_eq!(tomorrow, LaunchProblem::Unrecognized);
+}
+
+#[tokio::test]
+async fn a_sacrum_that_does_not_check_launches_still_explains_placement() {
+    let mut sacrum = Sacrum::new(vec![TaskState::default()]);
+    sacrum
+        .decided
+        .insert(MAC, (Some("location_saturated"), vec![]));
+    sacrum.blocking_steps = None;
+
+    let placement = placement(sacrum).await;
+
+    assert_eq!(placement.candidates[MAC].obstacles, [Obstacle::Saturated]);
+    assert_eq!(eligible(&placement), [location(LINUX)]);
 }

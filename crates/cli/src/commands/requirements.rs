@@ -586,6 +586,7 @@ fn explain_obstacle(obstacle: &Obstacle) -> String {
         Obstacle::CheckoutNotReady => "has not reported a usable checkout lately".into(),
         Obstacle::Draining => "takes no new work".into(),
         Obstacle::MissingCapability { requirement } => format!("does not have {requirement}"),
+        Obstacle::CannotLaunch { steps } => super::place::explain_steps(steps),
         Obstacle::RequirementsUnmet { unmet } => format!("does not meet {}", unmet.join(", ")),
         Obstacle::Degraded => "reports that something it offers is not working".into(),
         Obstacle::Saturated => "runs as many steps as its limit allows".into(),
@@ -618,5 +619,47 @@ fn explain_warning(warning: &PreviewWarning) -> String {
             "only Sacrum can compare {}, when it places a ticket",
             resources.join(", ")
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Obstacle, explain_obstacle};
+
+    #[test]
+    fn requirements_distinguish_launch_failures_from_policy_failures() {
+        let step = json!({
+            "task_id": "cccccccc-0000-4000-8000-000000000001",
+            "workflow_id": "cccccccc-0000-4000-8000-000000000002",
+            "workflow_name": "Ticket",
+            "step_id": "cccccccc-0000-4000-8000-000000000003",
+            "step_name": "Review",
+            "operation": "llm_inference",
+            "harness": "acp",
+            "provider": "antigravity_wf",
+            "model": null,
+            "problem": "missing",
+        });
+
+        for (obstacle, told) in [
+            (
+                json!({ "kind": "cannot_launch", "steps": [step] }),
+                "cannot launch Ticket / Review: antigravity_wf through acp is not set up there",
+            ),
+            (
+                json!({ "kind": "cannot_launch", "steps": [] }),
+                "cannot launch every step of the workflow",
+            ),
+            (
+                json!({ "kind": "requirements_unmet", "unmet": ["tool:rust"] }),
+                "does not meet tool:rust",
+            ),
+        ] {
+            let obstacle: Obstacle = serde_json::from_value(obstacle).unwrap();
+
+            assert_eq!(explain_obstacle(&obstacle), told);
+        }
     }
 }

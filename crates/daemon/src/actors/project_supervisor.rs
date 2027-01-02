@@ -495,6 +495,22 @@ impl LaunchStepRequest {
         self.worktree.as_deref().unwrap_or(&self.project_root)
     }
 
+    async fn check(
+        &self,
+        request: &PlacementRequest,
+        capabilities: &DaemonCapabilities,
+    ) -> Result<(), UnmetPrerequisite> {
+        let worktree = self.worktree.as_deref();
+        prerequisites::check(
+            &self.step_config,
+            &self.project_root,
+            worktree,
+            request,
+            capabilities,
+        )
+        .await
+    }
+
     fn resume_id(&self) -> Option<&str> {
         match &self.step_config.session {
             Some(StepSession::Resume { resume_id }) => Some(resume_id),
@@ -785,13 +801,7 @@ impl ProjectSupervisor {
             return Ok(None);
         };
         let request = PlacementRequest::parse(&requirements);
-        if let Err(unmet) = prerequisites::check(
-            &req.step_config,
-            &req.project_root,
-            req.worktree.as_deref(),
-            &request,
-            &request_capabilities,
-        ) {
+        if let Err(unmet) = req.check(&request, &request_capabilities).await {
             self.refuse(req, &unmet, metadata.as_ref(), state).await?;
             return Ok(None);
         }

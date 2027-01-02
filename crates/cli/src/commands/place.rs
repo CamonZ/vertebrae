@@ -8,8 +8,9 @@ use clap::Args;
 use serde_json::json;
 use vertebrae_core::{ServiceError, TaskId};
 use vertebrae_sacrum_client::{
-    GraphqlClient, PlacementChange, PlacementDecision, PlacementExplanation, PlacementOutcome,
-    PlacementReason, PlacementRefusal, PlacementResult, RequestedPlacement,
+    BlockingStep, GraphqlClient, LaunchProblem, PlacementChange, PlacementDecision,
+    PlacementExplanation, PlacementOutcome, PlacementReason, PlacementRefusal, PlacementResult,
+    RequestedPlacement,
 };
 
 use super::CommandResult;
@@ -290,6 +291,10 @@ fn explain_reason(reason: &PlacementReason, decision: &PlacementDecision) -> Str
             "has not reported what it offers".into()
         }
         PlacementReason::MissingCapability => format!("does not have {unmet}"),
+        PlacementReason::MissingExecutionProfile if decision.blocking_steps.is_empty() => {
+            format!("cannot launch every step of the workflow ({unmet})")
+        }
+        PlacementReason::MissingExecutionProfile => explain_steps(&decision.blocking_steps),
         PlacementReason::PlacementPolicyUnmet => format!("does not meet {unmet}"),
         PlacementReason::LocationDegraded => {
             "reports that something it offers is not working".into()
@@ -302,6 +307,60 @@ fn explain_reason(reason: &PlacementReason, decision: &PlacementDecision) -> Str
         PlacementReason::Other(code) if unmet.is_empty() => code.clone(),
         PlacementReason::Other(code) => format!("{code} ({unmet})"),
     }
+}
+
+/// Steps that fail for the same reason are named together.
+pub(super) fn explain_steps(steps: &[BlockingStep]) -> String {
+    if steps.is_empty() {
+        return "cannot launch every step of the workflow".into();
+    }
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for step in steps {
+        let problem = explain_problem(step);
+        let name = [&step.workflow_name, &step.step_name]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" / ");
+
+        match groups.iter_mut().find(|(known, _)| *known == problem) {
+            Some((_, names)) if names.contains(&name) => {}
+            Some((_, names)) => names.push(name),
+            None => groups.push((problem, vec![name])),
+        }
+    }
+
+    let explained: Vec<String> = groups
+        .into_iter()
+        .map(|(problem, names)| format!("cannot launch {}: {problem}", names.join(", ")))
+        .collect();
+    explained.join("; ")
+}
+
+fn explain_problem(step: &BlockingStep) -> String {
+    let combination = [&step.provider, &step.harness]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" through ");
+
+    let problem = match step.problem {
+        LaunchProblem::Missing => "is not set up there".into(),
+        LaunchProblem::Unavailable => "is not installed, configured or signed in there".into(),
+        LaunchProblem::Unknown => "has not confirmed there that it is signed in".into(),
+        LaunchProblem::Stale => "was last reported too long ago".into(),
+        LaunchProblem::OperationUnsupported => {
+            format!("does not run {} steps", step.operation.replace('_', " "))
+        }
+        LaunchProblem::ModelUnsupported => match &step.model {
+            Some(model) => format!("does not offer the model {model}"),
+            None => "does not offer the model".into(),
+        },
+        LaunchProblem::Unrecognized => "cannot be used there".into(),
+    };
+    format!("{combination} {problem}")
 }
 
 fn explain_outcome(outcome: &PlacementOutcome) -> String {

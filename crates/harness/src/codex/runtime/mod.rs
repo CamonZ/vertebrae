@@ -36,7 +36,7 @@ use setup::{SessionSetup, setup_session};
 
 #[derive(Clone)]
 pub(crate) struct CodexRuntime {
-    config: Arc<CodexProviderConfig>,
+    pub(super) config: Arc<CodexProviderConfig>,
 }
 
 impl CodexRuntime {

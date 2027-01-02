@@ -7,6 +7,7 @@
 mod child_sessions;
 mod config;
 mod decoder;
+mod login;
 mod replay;
 mod runtime;
 

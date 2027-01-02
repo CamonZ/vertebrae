@@ -355,6 +355,19 @@ expected location comes from a search that ranks and explains nothing. Run it wi
 a copy of its rules; its own `resource_admission_test.exs` compares the real
 decisions with admission. Reading has no state, so there is no TLA+ model.
 
+### Launch reports
+
+Invariants: Sacrum accepts every report, no report contains a configured endpoint,
+argument or credential, and a combination is launched only if the report does not call
+it unavailable.
+
+`crates/daemon/src/inference/tests.rs` checks them for generated machines and profiles
+against a model of Sacrum's parser, which must also agree with Sacrum's own fixture.
+Copy `crates/daemon/fixtures/inference_evidence.json` again when Sacrum changes it;
+nothing detects a stale copy. Run them with
+`forge test -p vertebrae-daemon --lib inference`. No test calls a provider. The report
+is a function of the configuration and the last answers, so there is no TLA+ model.
+
 ### Resource admission
 
 A step starts only when its request, added to the reservations of all steps that

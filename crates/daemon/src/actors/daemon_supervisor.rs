@@ -23,6 +23,7 @@ use crate::config::{ConfigError, DaemonIdentity, ProjectEntry};
 use crate::connection::{INITIAL_RECONNECT_DELAY, MAX_RECONNECT_DELAY, next_backoff, reconnect};
 use crate::evidence::CapabilityMonitor;
 use crate::host::WorkflowHostEvent;
+use crate::inference::INFERENCE_VERSION;
 use crate::integration::{Freshness, IntegrationBranches};
 pub use crate::phoenix::ChannelAction;
 use crate::phoenix::{
@@ -344,11 +345,11 @@ impl DaemonConfig {
     }
 
     fn join_payload(&self) -> serde_json::Value {
+        let mut payload = serde_json::json!({ "inference_version": INFERENCE_VERSION });
         if self.workspace_reader.is_some() {
-            serde_json::json!({ "workspace_read_version": WORKSPACE_READ_VERSION })
-        } else {
-            serde_json::json!({})
+            payload["workspace_read_version"] = WORKSPACE_READ_VERSION.into();
         }
+        payload
     }
 
     pub fn with_workflow_observer(
@@ -504,6 +505,7 @@ pub struct DaemonState {
     renewal_handle: Option<tokio::task::JoinHandle<()>>,
     credential_check_handle: Option<tokio::task::JoinHandle<()>>,
     codex_prewarm_handle: Option<tokio::task::JoinHandle<()>>,
+    login_check_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
 pub struct DaemonSupervisor;
@@ -518,10 +520,8 @@ impl Actor for DaemonSupervisor {
         myself: ActorRef<Self::Msg>,
         mut args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
-        tracing::info!(
-            "DaemonSupervisor starting, connecting to Sacrum at {}",
-            args.base_url
-        );
+        let url = &args.base_url;
+        tracing::info!("DaemonSupervisor starting, connecting to Sacrum at {url}");
         let socket = connect_initial_socket(&mut args).await?;
         let join_ref = socket
             .join_daemon(&args.identity.daemon_id, args.join_payload())
@@ -545,7 +545,7 @@ impl Actor for DaemonSupervisor {
             signal: args.reenrollment.clone(),
             actor: myself,
         });
-        let harness_startups = Arc::<crate::startup_gate::HarnessStartups>::default();
+        let harness_startups = Arc::new(args.capabilities.harness_startups());
         let codex_prewarm_handle = harness_startups.prewarm_codex_app_server(&args.capabilities);
         let workspaces = Workspaces::new(Arc::clone(&args.integration));
         Ok(DaemonState {
@@ -575,6 +575,7 @@ impl Actor for DaemonSupervisor {
             renewal_handle: None,
             credential_check_handle,
             codex_prewarm_handle,
+            login_check_handle: None,
         })
     }
 
@@ -685,6 +686,7 @@ impl Actor for DaemonSupervisor {
         abort_handle(&mut state.renewal_handle);
         abort_handle(&mut state.credential_check_handle);
         abort_handle(&mut state.codex_prewarm_handle);
+        abort_handle(&mut state.login_check_handle);
         stop_projects(
             std::mem::take(&mut state.projects),
             "daemon post-stop cleanup",
@@ -982,6 +984,7 @@ impl DaemonSupervisor {
         state: &mut DaemonState,
     ) -> Option<DaemonEvent> {
         let report = self.current_report(state).await;
+        self.start_login_check(myself, state);
         let heartbeat = report.heartbeat_payload();
         if state.published_capabilities.as_ref() != Some(&report.capabilities) {
             match report.payload() {
@@ -1028,6 +1031,7 @@ impl DaemonSupervisor {
             return Some(DaemonEvent::ConnectionLost);
         }
         state.published_capabilities = Some(report.capabilities);
+        self.start_login_check(myself, state);
         let actor_ref = myself.clone();
         let mut interval = tokio::time::interval_at(
             tokio::time::Instant::now() + HEARTBEAT_INTERVAL,
@@ -1058,6 +1062,23 @@ impl DaemonSupervisor {
             state.started_at,
             resources,
         )
+    }
+
+    /// Providers can take long to answer, so the result arrives with an extra
+    /// heartbeat, and only when it changed.
+    fn start_login_check(&self, myself: &ActorRef<DaemonMessage>, state: &mut DaemonState) {
+        let running = state.login_check_handle.as_ref();
+        if running.is_some_and(|check| !check.is_finished()) {
+            return;
+        }
+
+        let capabilities = Arc::clone(&state.config.capabilities);
+        let actor_ref = myself.clone();
+        state.login_check_handle = Some(tokio::spawn(async move {
+            if capabilities.refresh_logins().await {
+                let _ = actor_ref.cast(DaemonMessage::PublishHeartbeat);
+            }
+        }));
     }
 
     async fn refresh_provider_metadata(&self, state: &mut DaemonState) {

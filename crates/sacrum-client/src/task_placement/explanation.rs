@@ -20,6 +20,8 @@ pub enum PlacementReason {
     LocationOffline,
     LocationDraining,
     MissingCapability,
+    /// The location cannot launch some steps of the task's workflow.
+    MissingExecutionProfile,
     /// The location does not meet the project's or the ticket's policy.
     PlacementPolicyUnmet,
     LocationDegraded,
@@ -33,6 +35,45 @@ pub enum PlacementReason {
     Other(String),
 }
 
+/// What a location's last report says against launching a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum LaunchProblem {
+    /// The provider is not set up with the harness.
+    Missing,
+    /// It is set up, but not installed, not configured or signed out.
+    Unavailable,
+    /// The location could not tell whether the provider is signed in.
+    Unknown,
+    /// The report is too old to count.
+    Stale,
+    OperationUnsupported,
+    ModelUnsupported,
+    /// A problem that this version does not know.
+    #[serde(other)]
+    Unrecognized,
+}
+
+/// A workflow step that a location cannot launch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct BlockingStep {
+    /// The placed task, or a child that shares its location.
+    pub task_id: TaskId,
+    pub workflow_id: Uuid,
+    pub workflow_name: Option<String>,
+    pub step_id: Uuid,
+    pub step_name: Option<String>,
+    /// The kind of inference that the step asks for.
+    pub operation: String,
+    pub harness: Option<String>,
+    pub provider: Option<String>,
+    /// None when the step leaves the model to the location.
+    pub model: Option<String>,
+    pub problem: LaunchProblem,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlacementDecision {
     pub daemon_id: Uuid,
@@ -44,6 +85,8 @@ pub struct PlacementDecision {
     pub reason: Option<PlacementReason>,
     /// The requirements or resources that the reason is about.
     pub unmet: Vec<String>,
+    /// Empty unless the reason is a missing execution profile.
+    pub blocking_steps: Vec<BlockingStep>,
     /// None when no checkout was discovered and the owner decided nothing.
     pub checkout: Option<CheckoutFacts>,
 }
@@ -72,6 +115,8 @@ pub(super) struct DecisionRow {
     location_id: Option<Uuid>,
     pub(super) reason: Option<PlacementReason>,
     pub(super) unmet: Vec<String>,
+    #[serde(default)]
+    pub(super) blocking_steps: Vec<BlockingStep>,
 }
 
 impl DecisionRow {
@@ -85,6 +130,7 @@ impl DecisionRow {
             online: host.is_some_and(|host| host.daemon.is_online()),
             reason: self.reason,
             unmet: self.unmet,
+            blocking_steps: self.blocking_steps,
             checkout: CheckoutRow::find(checkouts, self.location_id),
         }
     }

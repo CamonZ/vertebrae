@@ -6,7 +6,7 @@ import { TaskWorkLink } from "../Daemons/TaskWorkLink";
 import { Button } from "../atoms/Button";
 import { RequirementsDialog } from "../Requirements/RequirementsDialog";
 import { AssignLocationsDialog } from "./AssignLocationsDialog";
-import { eligibilityOf, reportAges, requestedLabel, resolvedLabel, resolvedLocationId } from "./placement";
+import { eligibilityOf, launchBlockers, reportAges, requestedLabel, resolvedLabel, resolvedLocationId } from "./placement";
 import { chipClassName } from "./taskProperties";
 import { ChipFace } from "./TaskPropertyRow";
 
@@ -82,10 +82,11 @@ function PlacementBlock({ placement }: { placement: TaskPlacement }) {
   const now = useNow(AGE_REFRESH_MS);
   const { state, text } = eligibilityOf(placement);
   const ages = reportAges(placement, new Date(now));
+  const blocked = state === "blocked" ? text : launchBlockers(placement);
 
   return (
     <div className="px-2 text-secondary">
-      <p role="status" className="text-[var(--color-warn)]">{state === "blocked" && text}</p>
+      <p role="status" className="text-[var(--color-warn)]">{blocked}</p>
       {ages && <p className="text-[var(--color-fg-mute)]">{ages}</p>}
     </div>
   );

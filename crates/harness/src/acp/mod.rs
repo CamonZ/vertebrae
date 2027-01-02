@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use tempfile::TempDir;
 use tokio::time::timeout;
 use vertebrae_core::session::{
     ControlSink, EventSink, HarnessCapabilities, HarnessError, HarnessEventPayloadV1,
@@ -26,8 +27,9 @@ pub struct HistoryMessage {
     pub user: bool,
     pub text: String,
 }
+use crate::Login;
 use negotiation::{AgentCapabilities, Attach};
-use protocol::{Process, operation};
+use protocol::{Process, is_signed_out, operation};
 use structured_output::{OutputSchema, OutputTool};
 
 type HistoryObserver<'a> = dyn FnMut(&Value) -> Result<(), HarnessError> + Send + 'a;
@@ -115,21 +117,7 @@ impl AcpRuntime {
 
     /// Probe a throwaway session for connection settings and model-dependent choices.
     pub async fn discover(&self) -> Result<Discovery, HarnessError> {
-        let directory = tokio::task::spawn_blocking(tempfile::tempdir)
-            .await
-            .map_err(|_| operation("Could not prepare an ACP discovery workspace"))?
-            .map_err(|error| {
-                operation(format!(
-                    "Could not create an ACP discovery workspace: {error}"
-                ))
-            })?;
-
-        let (mut process, session) = self
-            .open(Opening {
-                directory: Some(directory.path().into()),
-                ..Default::default()
-            })
-            .await?;
+        let (_directory, mut process, session) = self.open_throwaway().await?;
         let AgentSession {
             id,
             config,
@@ -172,6 +160,39 @@ impl AcpRuntime {
             supports_steering: capabilities.steering,
             supports_resume: capabilities.restores(),
         })
+    }
+
+    /// Agents only tell whether they are signed in by opening a session or
+    /// refusing to.
+    pub(crate) async fn check_login(&self) -> Login {
+        match self.open_throwaway().await {
+            Ok((_directory, mut process, _)) => {
+                process.reap().await;
+                Login::SignedIn
+            }
+            Err(error) if is_signed_out(&error) => Login::SignedOut,
+            Err(_) => Login::Unknown,
+        }
+    }
+
+    /// A session without a prompt, in a directory that lasts as long as its guard.
+    async fn open_throwaway(&self) -> Result<(TempDir, Process, AgentSession), HarnessError> {
+        let directory = tokio::task::spawn_blocking(tempfile::tempdir)
+            .await
+            .map_err(|_| operation("Could not prepare an ACP discovery workspace"))?
+            .map_err(|error| {
+                operation(format!(
+                    "Could not create an ACP discovery workspace: {error}"
+                ))
+            })?;
+
+        let (process, session) = self
+            .open(Opening {
+                directory: Some(directory.path().into()),
+                ..Default::default()
+            })
+            .await?;
+        Ok((directory, process, session))
     }
 
     /// Recover text for a previously cataloged chat that has no local transcript.
