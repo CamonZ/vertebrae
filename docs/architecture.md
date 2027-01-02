@@ -703,6 +703,26 @@ version if it is a plain number. Paths, commands and output never leave the daem
 - Sacrum accepts 128 entries. Beyond that the daemon leaves out whole capabilities, those
   with the most entries first, and logs which.
 
+### Readable commits
+
+A ticket that depends on another one may start only where the commits published for that
+one can be read. With each heartbeat, `crates/daemon/src/revisions.rs` asks Sacrum for the
+commits that are needed (`project.requiredRevisions`), looks for them in the background and
+sends those it found as `revisions`.
+
+- A commit counts if its object is in the project's checkout, or in a clone of the
+  project's origin or a declared repository within the project's folder. An origin that is
+  cloned twice there is ambiguous and left out.
+- Looking never fetches, checks out or writes anything.
+- The report is valid for 90 seconds from the start of the search. Only one search runs at
+  a time, so a file system that hangs holds up nothing else.
+- Sacrum accepts 128 entries. Beyond that the commits of the latest tickets of every project
+  are sent.
+- Like evidence, it has a message of its own, as Sacrum refuses one that names an unknown
+  project.
+- A Sacrum without `requiredRevisions` is sent nothing. A daemon that sends nothing proves
+  only the commit it has checked out.
+
 ## GUI (`crates/gui`)
 
 Tauri 2 + React 19 desktop application.

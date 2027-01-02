@@ -70,14 +70,7 @@ impl Repositories {
 
     /// The commit of the repository with `origin`, or `None` without one.
     pub(crate) fn observe(&self, origin: &str) -> Option<Observation> {
-        let clones: Vec<&str> = self
-            .found
-            .iter()
-            .filter(|found| found.origin.as_str() == origin)
-            .map(|found| found.path.as_str())
-            .collect();
-
-        match clones.as_slice() {
+        match self.clones(origin).as_slice() {
             [] => None,
             [only] => Some(head_of(Path::new(only))),
             several => Some(Err(NotReady::Ambiguous(
@@ -85,11 +78,46 @@ impl Repositories {
             ))),
         }
     }
+
+    fn clones(&self, origin: &str) -> Vec<&str> {
+        self.found
+            .iter()
+            .filter(|found| found.origin.as_str() == origin)
+            .map(|found| found.path.as_str())
+            .collect()
+    }
 }
 
 /// Whether the repositories of a project, if any, are inside `checkout`.
 pub(crate) fn is_folder(checkout: &Path) -> bool {
     checkout.is_dir() && git::repository_at(checkout).is_err()
+}
+
+/// Those of `revisions` that work in `checkout` can read. They are looked for
+/// in the repository it is in or, for a folder, in those with one of `origins`,
+/// unless it is unclear which is meant.
+pub(crate) fn readable<'a>(
+    checkout: &Path,
+    origins: &[String],
+    revisions: &'a [String],
+) -> Vec<&'a String> {
+    let repositories: Vec<_> = if let Ok(repository) = git::repository_at(checkout) {
+        vec![repository]
+    } else {
+        let here = Repositories::of(checkout);
+        origins
+            .iter()
+            .filter_map(|origin| match here.clones(origin).as_slice() {
+                [only] => git::repository(Path::new(only)).ok(),
+                _ => None,
+            })
+            .collect()
+    };
+
+    revisions
+        .iter()
+        .filter(|revision| repositories.iter().any(|it| git::has_commit(it, revision)))
+        .collect()
 }
 
 /// A declared repository that is here.

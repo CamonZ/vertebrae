@@ -381,6 +381,18 @@ nothing detects a stale copy. Run them with
 `forge test -p vertebrae-daemon --lib inference`. No test calls a provider. The report
 is a function of the configuration and the last answers, so there is no TLA+ model.
 
+### Readable commits
+
+Invariants: a commit is reported for a project only if its object is in one of that
+project's own clones, Sacrum accepts every report, and searching changes no repository.
+
+`crates/daemon/src/revisions/tests.rs` checks them, with Sacrum's own fixture for the format.
+Copy `crates/daemon/fixtures/revision_evidence.json` again when Sacrum changes it; nothing
+detects a stale copy. `crates/daemon/tests/project_locations/revisions.rs` runs real daemons
+against a fake Sacrum, also an older one. Run them with
+`forge test -p vertebrae-daemon revisions`. Sacrum decides which ticket may start. The report
+is a function of the repositories, so there is no TLA+ model.
+
 ### Resource admission
 
 A step starts only when its request, added to the reservations of all steps that
@@ -739,6 +751,15 @@ exceeding it. The other scenarios cover a pinned location that is offline, a bui
 that needs a tool neither installation has, and an installation enrolled without a
 location.
 
+| Feature beside it | Covers |
+|---|---|
+| `dependent_tickets.feature` | Unpublished, published and fetched work, two prerequisites on two machines, dependencies for the order or an artifact, a lost connection during a build and a restart while waiting |
+| `partial_repositories.feature` | A repository that one installation lacks and gets later, and tasks below a ticket |
+
+Each build leaves a line per attempt, so work that ran twice shows even if Sacrum counted
+it once. Where tickets hand over work, the refs of the repositories are compared to show
+that nobody else wrote to them.
+
 | GUI journey | Browser failure only it catches |
 |---|---|
 | `remote_run_observation` | The app does not recover a remote run after it was closed, or cannot show the run's changes without a local checkout |
@@ -747,7 +768,7 @@ location.
 `SACRUM_WORKSPACE_READS` for these, in every suite.
 
 ```bash
-VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/daemon-acceptance/tests/features/{distributed_execution.feature}' python3 scripts/acceptance.py daemon
+VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/daemon-acceptance/tests/features/{distributed_execution.feature,dependent_tickets.feature,partial_repositories.feature}' python3 scripts/acceptance.py daemon
 VTB_ACCEPTANCE_FEATURE_GLOB='/app/crates/gui-acceptance/tests/features/{remote_run_observation.feature}' python3 scripts/acceptance.py gui
 ```
 
@@ -802,6 +823,34 @@ scripts/integration-lab.py up --fail-after enroll_locations
 `scripts/tests/test_integration_lab.py` runs histories of failed, killed and
 repeated commands against a fake Docker. The
 [model](../verification/integration-lab/README.md) covers overlapping commands.
+
+### Mac and Linux fleet
+
+`scripts/fleet-validation.py` runs an epic over this Mac and a Linux machine of the
+integration lab. Only here does a macOS daemon share an epic with a Linux one. It takes one
+to two minutes:
+
+```bash
+scripts/integration-lab.py up
+forge build -p vertebrae-daemon -p daemon-acceptance --bins
+scripts/fleet-validation.py
+
+# With a daemon from before commits were reported
+scripts/fleet-validation.py --mac-daemon <path> --without-commit-reports
+```
+
+- The Mac has both repositories of a project and Linux one. The ticket that requires
+  `os:linux` runs on Linux, and the one that needs the other repository on the Mac.
+- A ticket pinned to the Mac depends on the Linux one. It waits while the work is
+  unpublished, and while the published commit is not on the Mac, and then builds from it.
+- During this, Linux loses its network in the middle of a build, and the Mac's daemon is
+  killed and started again.
+- At the end, files on both machines must show that each ticket was built exactly once.
+
+The Mac's daemon runs from a directory of its own under `/tmp`, with its own home, so an
+installed app and its daemon are not touched. It is given the provider mocks of the
+acceptance suites. The script removes its project and daemon from
+the lab afterwards. After a failure, the daemon's log is in `test-output/integration-lab-logs`.
 
 ### Observer absence
 

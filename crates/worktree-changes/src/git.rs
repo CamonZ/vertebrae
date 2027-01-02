@@ -295,6 +295,12 @@ pub fn head_id(repo: &git2::Repository) -> Result<Option<String>, GitError> {
     }
 }
 
+/// Whether the commit itself is there, whatever refers to it. Nothing is fetched,
+/// also from the remote of a partial clone.
+pub fn has_commit(repo: &git2::Repository, id: &str) -> bool {
+    git2::Oid::from_str(id).is_ok_and(|id| repo.find_commit(id).is_ok())
+}
+
 /// The commit checked out at `directory`, which is a worktree or a directory
 /// that is part of that commit, as a project in a monorepo is.
 pub fn head_at(directory: &Path) -> Result<Option<String>, GitError> {

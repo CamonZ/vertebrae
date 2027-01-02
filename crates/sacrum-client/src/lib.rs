@@ -16,6 +16,7 @@ pub mod capability_checks;
 pub mod client;
 pub mod config;
 pub mod daemon_service;
+pub mod dependency_inputs;
 pub mod error;
 pub mod execution_service;
 mod hydration;
@@ -44,6 +45,7 @@ pub use daemon_service::{
     DaemonCredentialMetadataResponse, DaemonEnrollmentMetadata, DaemonEnrollmentMetadataResponse,
     DaemonLocation, DaemonRename, DaemonResponse, DaemonServiceError, DaemonStatus, DaemonSummary,
 };
+pub use dependency_inputs::RequiredRevisions;
 pub use error::{SacrumClientError, SacrumClientResult};
 pub use placement_policy::{
     CapabilityEvidence, CapabilityKind, DaemonEvidence, DeclaredRepository, Enforcement,

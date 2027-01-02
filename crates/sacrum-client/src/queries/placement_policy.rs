@@ -42,6 +42,17 @@ pub const LIST_DECLARED_REPOSITORIES: &str = r#"
     }
 "#;
 
+pub const LIST_REQUIRED_REVISIONS: &str = r#"
+    query ListRequiredRevisions {
+        projects {
+            id
+            origin
+            repositories { origin }
+            required_revisions
+        }
+    }
+"#;
+
 /// A null policy clears it.
 /// NOTE: Prepend PLACEMENT_POLICY_FIELDS when sending.
 pub const SET_PROJECT_PLACEMENT_POLICY: &str = r#"

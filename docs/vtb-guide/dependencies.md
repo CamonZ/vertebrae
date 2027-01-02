@@ -13,6 +13,12 @@ vtb depend <task-a-short-id> --on <task-b-short-id>
 vtb depend <task-a> --on <task-b> --json
 ```
 
+When the tickets of an epic run on several machines, a dependency within a project also
+needs the work of the other ticket to be readable where the dependent one starts.
+[Hand work from one machine to another](distributed-tickets.md#6-hand-work-from-one-machine-to-another)
+explains how to publish it, and how to declare a dependency that only needs the order or
+an artifact.
+
 ### Depend Options
 
 ```bash
