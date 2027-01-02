@@ -16,6 +16,7 @@
 //! discovered under the configured roots. `crates/daemon/model/CheckoutDiscovery.tla`
 //! models how the two meet.
 
+mod container;
 mod discovery;
 mod origin;
 
@@ -32,6 +33,7 @@ use vertebrae_sacrum_client::{
     ProjectOrigin, ProjectSection, Projects, SacrumConfig, VertebraeConfigFile, config_path,
 };
 
+pub use container::{Container, ContainerError, MAX_ENTRIES};
 pub use discovery::{Discovery, FoundCheckout, Scan, Unmatched};
 pub use origin::RepositoryOrigin;
 

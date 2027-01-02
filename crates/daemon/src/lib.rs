@@ -19,6 +19,7 @@ mod prerequisites;
 pub mod provider;
 pub mod registration;
 pub mod renewal;
+mod repositories;
 pub mod resources;
 pub mod reviews;
 mod script_host;

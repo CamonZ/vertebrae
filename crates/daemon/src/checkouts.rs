@@ -10,6 +10,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use vertebrae_worktree_changes::git;
 
+use crate::repositories::Repositories;
+
 pub(crate) const MEMBERSHIPS_EVENT: &str = "project_locations";
 pub(crate) const REPORT_EVENT: &str = "checkout_report";
 
@@ -29,6 +31,8 @@ pub enum NotReady {
     NotConfigured,
     #[error("the configured checkout is missing")]
     Missing,
+    #[error("several repositories in the checkout have the same origin: {0:?}")]
+    Ambiguous(Vec<String>),
     #[error("the checkout has no commit yet")]
     NoCommit,
     #[error("the checkout cannot be read: {0}")]
@@ -47,12 +51,22 @@ pub(crate) fn parse_memberships(response: &Value) -> Result<Vec<Membership>, ser
     Response::deserialize(response).map(|response| response.locations)
 }
 
-/// Uncommitted changes do not matter: they are neither read nor touched.
-pub(crate) fn observe(checkout: &Path) -> Observation {
+/// In a folder around several repositories, the project's own checkout is the
+/// one with its `origin`.
+pub(crate) fn observe(checkout: &Path, origin: Option<&str>) -> Observation {
     if !checkout.is_dir() {
         return Err(NotReady::Missing);
     }
 
+    let of_folder = || Repositories::of(checkout).observe(origin?);
+    match head_of(checkout) {
+        Err(NotReady::Unreadable(error)) => of_folder().unwrap_or(Err(NotReady::Unreadable(error))),
+        observation => observation,
+    }
+}
+
+/// Uncommitted changes do not matter: they are neither read nor touched.
+pub(crate) fn head_of(checkout: &Path) -> Observation {
     git::head_at(checkout)
         .map_err(|error| NotReady::Unreadable(error.to_string()))?
         .ok_or(NotReady::NoCommit)
@@ -217,32 +231,32 @@ mod tests {
     fn only_a_repository_root_or_a_committed_directory_is_ready() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("app");
-        assert_eq!(observe(&root), Err(NotReady::Missing));
-        assert_eq!(observe(Path::new("")), Err(NotReady::Missing));
+        assert_eq!(observe(&root, None), Err(NotReady::Missing));
+        assert_eq!(observe(Path::new(""), None), Err(NotReady::Missing));
 
         std::fs::create_dir_all(root.join("nested")).unwrap();
-        assert!(matches!(observe(&root), Err(NotReady::Unreadable(_))));
+        assert!(matches!(observe(&root, None), Err(NotReady::Unreadable(_))));
 
         let git = |args: &[&str]| fixture_git(&root, args);
         git(&["init", "-q"]);
-        assert_eq!(observe(&root), Err(NotReady::NoCommit));
+        assert_eq!(observe(&root, None), Err(NotReady::NoCommit));
 
         git(&["commit", "-q", "--allow-empty", "-m", "one"]);
-        assert_eq!(observe(&root), Ok(git(&["rev-parse", "HEAD"])));
+        assert_eq!(observe(&root, None), Ok(git(&["rev-parse", "HEAD"])));
         assert!(matches!(
-            observe(&root.join("nested")),
+            observe(&root.join("nested"), None),
             Err(NotReady::Unreadable(_))
         ));
 
         // A project in a monorepo is part of its commit.
         std::fs::write(root.join("nested/file"), "").unwrap();
         git(&["add", "nested"]);
-        assert!(observe(&root.join("nested")).is_err());
+        assert!(observe(&root.join("nested"), None).is_err());
         git(&["commit", "-q", "-m", "two"]);
         assert_eq!(
-            observe(&root.join("nested")),
+            observe(&root.join("nested"), None),
             Ok(git(&["rev-parse", "HEAD"]))
         );
-        assert!(observe(&root.join("nested/file")).is_err());
+        assert!(observe(&root.join("nested/file"), None).is_err());
     }
 }

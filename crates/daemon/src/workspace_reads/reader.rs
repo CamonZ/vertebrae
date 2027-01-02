@@ -10,6 +10,7 @@ use vertebrae_chat_runtime::account_catalog::{
 use vertebrae_chat_runtime::replay::{self, LoadLocalChatSessionReplayInput};
 use vertebrae_chat_runtime::store::LocalChatStore;
 use vertebrae_chat_runtime::{LocalChatHarnessKind, acp_transcript};
+use vertebrae_project_registry::Container;
 use vertebrae_sacrum_client::GraphqlClient;
 use vertebrae_worktree_changes::comparison::{
     self, ComparisonEndpoint, ComparisonRequest, WorktreeChanges,
@@ -275,7 +276,7 @@ async fn read_changes(
 }
 
 /// The changes of `worktree`, which must be a worktree of the repository at
-/// `project`. No other checkout is read in its place.
+/// `project`, or of one directly in it. No other checkout is read in its place.
 fn changes_in(project: &Path, worktree: &Path) -> Result<WorktreeChanges, WorkspaceReadRefusal> {
     let is_direct = worktree.is_absolute()
         && !worktree
@@ -285,11 +286,25 @@ fn changes_in(project: &Path, worktree: &Path) -> Result<WorktreeChanges, Worksp
         return Err(WorkspaceReadRefusal::NoWorktree);
     }
 
-    let repository = git::repository(project).map_err(unreadable)?;
-    let root = git::registered_worktree(&repository, worktree).map_err(|error| {
-        tracing::warn!(%error, "Task worktree refused");
-        WorkspaceReadRefusal::NoWorktree
-    })?;
+    let repositories = match git::repository(project) {
+        Ok(_) => vec![project.to_owned()],
+        Err(error) => Container::read(project)
+            .map(|folder| folder.repositories)
+            .ok()
+            .filter(|repositories| !repositories.is_empty())
+            .ok_or_else(|| unreadable(error))?,
+    };
+    let (repository, root) = repositories
+        .iter()
+        .find_map(|repository| {
+            let repository = git::repository(repository).ok()?;
+            let root = git::registered_worktree(&repository, worktree).ok()?;
+            Some((repository, root))
+        })
+        .ok_or_else(|| {
+            tracing::warn!("Task worktree refused: not one of the project's");
+            WorkspaceReadRefusal::NoWorktree
+        })?;
     let has_default_base = comparison::default_base_ref(&repository)
         .map_err(unreadable)?
         .is_some();
@@ -411,6 +426,31 @@ mod tests {
 
         let refused = changes_in(&root.join("app"), &root.join("app-linked"));
         assert_eq!(refused.unwrap_err(), WorkspaceReadRefusal::NoWorktree);
+    }
+
+    /// The owner registered the folder around both, so the worktrees of either
+    /// are read, and those of a repository linked into it are not.
+    #[test]
+    fn worktrees_of_every_repository_in_a_folder_are_read() {
+        let (_directory, folder) = repositories();
+        for name in ["app", "app-task", "foreign-task"] {
+            let changes = changes_in(&folder, &folder.join(name)).unwrap();
+            assert!(changes.files[0].patch.contains(&format!("in {name}\n")));
+        }
+
+        let (_elsewhere, outside) = repositories();
+        std::os::unix::fs::symlink(outside.join("app"), folder.join("link")).unwrap();
+        for refused in [
+            outside.join("app-task"),
+            folder.join("link"),
+            folder.clone(),
+        ] {
+            assert_eq!(
+                changes_in(&folder, &refused).unwrap_err(),
+                WorkspaceReadRefusal::NoWorktree
+            );
+        }
+        assert!(!folder.join(".git").exists());
     }
 
     #[test]

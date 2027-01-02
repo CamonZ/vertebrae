@@ -481,9 +481,37 @@ vtb checkout remove vertebrae                             # leaves the files alo
 A running daemon picks up added, moved and removed projects without a restart. The
 path must be an existing directory, which the daemon does not create. The daemon tells
 Sacrum which projects have one and whether it is ready, but never its path. Ready are the
-root of a repository and a directory committed in one, as a project in a monorepo is. A
+root of a repository and a directory committed in one, as a project in a monorepo is. So is
+a [folder around several repositories](#projects-with-several-repositories). Any other
 directory without Git can be registered and takes work, but Sacrum cannot mark it ready,
 so it gets none in a project with `requireLocations`.
+
+### Projects with several repositories
+
+Register the folder around them once on each machine, for example `~/Code/tradebananas`
+with `market_processor` and `trade_gateway` in it:
+
+```bash
+vtb location origin tradebananas git@github.com:team/market_processor.git  # once per account
+vtb checkout add tradebananas <project-uuid> ~/Code/tradebananas           # on each machine
+```
+
+The daemon reports the repositories that are declared for the project in Sacrum
+(`createProjectRepository`), each with its own commit. It recognizes them by their Git remote, whatever their directories are called. One that is cloned later
+is found within about a minute and a half, without registering again. One that is missing
+affects only work that needs it.
+
+- Only repositories directly in the folder count. Symbolic links, linked worktrees and
+  clones of anything else are ignored, and a folder with more than 512 entries is not read.
+- If two clones in the folder have the same remote, Sacrum is told that the daemon cannot
+  decide. Keep one.
+- The folder is not turned into a repository. The project counts as ready when the
+  repository with the project's own origin, set by the first command, is.
+- A machine with only one of the repositories can register that one instead of the folder.
+  Its siblings are then not looked for.
+
+`vtb` finds the project from anywhere in the folder, and from linked worktrees of its
+repositories elsewhere.
 
 ### Discovering checkouts
 

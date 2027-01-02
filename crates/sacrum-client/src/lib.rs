@@ -44,9 +44,9 @@ pub use daemon_service::{
 };
 pub use error::{SacrumClientError, SacrumClientResult};
 pub use placement_policy::{
-    CapabilityEvidence, CapabilityKind, DaemonEvidence, EvidenceStatus, ObservedCapability,
-    PlacementAlternative, PlacementPolicy, PlacementRequirement, ProjectPlacement,
-    ProjectRepository, RepositoryChange, RepositoryObservation, ResourceQuantity,
+    CapabilityEvidence, CapabilityKind, DaemonEvidence, DeclaredRepository, EvidenceStatus,
+    ObservedCapability, PlacementAlternative, PlacementPolicy, PlacementRequirement,
+    ProjectPlacement, ProjectRepository, RepositoryChange, RepositoryObservation, ResourceQuantity,
     TaskPlacementPolicy,
 };
 pub use project::{

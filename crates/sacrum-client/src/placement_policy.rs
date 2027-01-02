@@ -18,9 +18,9 @@ use crate::error::SacrumClientError;
 use crate::project_locations::{CheckoutDiscovery, CheckoutReadiness};
 use crate::queries::placement_policy::{
     CAPABILITY_EVIDENCE, CREATE_PROJECT_REPOSITORY, DELETE_PROJECT_REPOSITORY,
-    PLACEMENT_POLICY_FIELDS, PROJECT_PLACEMENT, PROJECT_REPOSITORY_FIELDS,
-    SET_PROJECT_PLACEMENT_POLICY, SET_TASK_PLACEMENT_ADDITIONS, TASK_PLACEMENT_POLICY,
-    UPDATE_PROJECT_REPOSITORY,
+    LIST_DECLARED_REPOSITORIES, PLACEMENT_POLICY_FIELDS, PROJECT_PLACEMENT,
+    PROJECT_REPOSITORY_FIELDS, SET_PROJECT_PLACEMENT_POLICY, SET_TASK_PLACEMENT_ADDITIONS,
+    TASK_PLACEMENT_POLICY, UPDATE_PROJECT_REPOSITORY,
 };
 
 /// The policy format that [`PlacementPolicy`] describes.
@@ -162,6 +162,16 @@ pub struct ProjectRepository {
     pub origin: String,
     /// One for each of the account's locations, also those without a report.
     pub locations: Vec<RepositoryObservation>,
+}
+
+/// What a location needs to recognize a declared repository.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DeclaredRepository {
+    pub id: ProjectRepositoryId,
+    pub project_id: ProjectId,
+    pub name: String,
+    /// The Git remote as `host[:port]/path`.
+    pub origin: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,6 +355,26 @@ impl GraphqlClient {
             repositories: row.repositories,
             policy: readable(row.placement_policy)?,
         })
+    }
+
+    /// The declared repositories of all projects of the account.
+    pub async fn list_declared_repositories(
+        &self,
+    ) -> Result<Vec<DeclaredRepository>, DaemonServiceError> {
+        #[derive(Deserialize)]
+        struct Row {
+            repositories: Vec<DeclaredRepository>,
+        }
+
+        let projects: Vec<Row> = self
+            .execute(LIST_DECLARED_REPOSITORIES, json!({}), "projects")
+            .await
+            .map_err(|error| contract_error(error, DaemonTransport::Read))?;
+
+        Ok(projects
+            .into_iter()
+            .flat_map(|project| project.repositories)
+            .collect())
     }
 
     /// Replace a project's default policy; None clears it. Answers with the

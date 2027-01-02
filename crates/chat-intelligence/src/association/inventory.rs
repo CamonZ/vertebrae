@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use vertebrae_project_registry::ProjectRegistry;
+use vertebrae_project_registry::{Container, ContainerError, ProjectRegistry};
 use vertebrae_sacrum_client::{Projects, VertebraeConfigFile};
 use vertebrae_worktree_changes::git;
 
@@ -19,7 +19,6 @@ pub(super) struct Scope {
 
 const GIT_OUTPUT_LIMIT: u64 = 256_000;
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
-const DIRECTORY_ENTRY_LIMIT: usize = 512;
 const WORKTREE_LIMIT: usize = 1024;
 
 impl Scope {
@@ -148,40 +147,23 @@ fn primary_repositories(
     project_root: &Path,
     registered: &[(String, PathBuf)],
 ) -> Result<Vec<PathBuf>, IntelligenceError> {
-    let unavailable = || invalid("Project repository inventory is unavailable.");
-    let children = std::fs::read_dir(project_root)
-        .map_err(|_| unavailable())?
-        .take(DIRECTORY_ENTRY_LIMIT + 1)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| unavailable())?;
-    if children.len() > DIRECTORY_ENTRY_LIMIT {
-        return Err(invalid(
-            "Project directory exceeds the repository discovery limit.",
-        ));
-    }
-    let mut repositories = vec![];
-    for child in children {
-        if !child.file_type().map_err(|_| unavailable())?.is_dir() {
-            continue;
+    let container = Container::read(project_root).map_err(|error| match error {
+        ContainerError::TooManyEntries => {
+            invalid("Project directory exceeds the repository discovery limit.")
         }
-        let path = child.path();
-        // Owned primary repositories have a .git directory. A .git file may
-        // belong to a repository registered elsewhere (e.g. a sibling project).
-        let primary =
-            std::fs::symlink_metadata(path.join(".git")).is_ok_and(|metadata| metadata.is_dir());
-        if !primary {
-            continue;
-        }
-        let path = std::fs::canonicalize(path).map_err(|_| unavailable())?;
-        if registered.iter().any(|(_, other)| {
+        ContainerError::Io(_) => invalid("Project repository inventory is unavailable."),
+    })?;
+
+    let is_owned_by_another = |path: &PathBuf| {
+        registered.iter().any(|(_, other)| {
             other != project_root && other.starts_with(project_root) && path.starts_with(other)
-        }) {
-            continue;
-        }
-        repositories.push(path);
-    }
-    repositories.sort();
-    Ok(repositories)
+        })
+    };
+    Ok(container
+        .repositories
+        .into_iter()
+        .filter(|path| !is_owned_by_another(path))
+        .collect())
 }
 
 pub(super) fn main_chat_worktree(
@@ -521,6 +503,7 @@ pub(super) fn observed_worktrees(
 mod tests {
     use super::*;
     use std::process::Command;
+    use vertebrae_project_registry::MAX_ENTRIES;
 
     #[test]
     fn extracts_explicit_paths_and_ignores_urls_and_prose() {
@@ -758,7 +741,7 @@ mod tests {
 
         // Live nested worktree in a multi-repo non-Git root stays valid even if
         // the root exceeds the directory discovery limit.
-        for index in 0..=DIRECTORY_ENTRY_LIMIT {
+        for index in 0..=MAX_ENTRIES {
             std::fs::write(root.join(format!("entry-{index}")), "").unwrap();
         }
         assert_eq!(
@@ -940,7 +923,7 @@ mod tests {
     fn container_discovery_rejects_an_incomplete_directory_snapshot() {
         let temp = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(temp.path()).unwrap();
-        for index in 0..=DIRECTORY_ENTRY_LIMIT {
+        for index in 0..=MAX_ENTRIES {
             std::fs::write(root.join(index.to_string()), "").unwrap();
         }
         let mut projects = Projects::default();

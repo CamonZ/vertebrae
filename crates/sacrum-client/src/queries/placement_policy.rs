@@ -31,6 +31,15 @@ pub const PROJECT_PLACEMENT: &str = r#"
     }
 "#;
 
+/// What tells a location which of its repositories are whose
+pub const LIST_DECLARED_REPOSITORIES: &str = r#"
+    query ListDeclaredRepositories {
+        projects {
+            repositories { id project_id name origin }
+        }
+    }
+"#;
+
 /// A null policy clears it.
 /// NOTE: Prepend PLACEMENT_POLICY_FIELDS when sending.
 pub const SET_PROJECT_PLACEMENT_POLICY: &str = r#"

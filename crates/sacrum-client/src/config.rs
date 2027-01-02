@@ -323,11 +323,14 @@ impl SacrumConfig {
     }
 }
 
-/// Resolve the main repo root for the current working directory.
+/// Resolve the place in the main checkout that the current working directory
+/// stands for, so that projects in a directory of a repository, and folders
+/// around several repositories, are found from all worktrees.
 ///
 /// Worktree paths do not prefix the main repo path, so configured project paths
 /// would never match. `git rev-parse --git-common-dir` returns the main repo's
-/// `.git` directory even from a worktree; stripping `/.git` yields the main root.
+/// `.git` directory even from a worktree; stripping `/.git` yields the main root,
+/// and the place within the worktree is the same there.
 /// Non-colocated JJ workspaces usually do not expose Git metadata to the working
 /// copy, but they can still live under an unrelated ancestor Git repository.
 /// In that case Git succeeds with the wrong root, so use JJ's `default`
@@ -339,30 +342,39 @@ fn resolve_project_root_at(cwd: &Path) -> PathBuf {
 
     match (git_root, jj_root) {
         (Some(git_root), Some(jj_root)) if should_prefer_jj_root(&git_root, &jj_root) => jj_root,
-        (Some(git_root), _) => git_root,
+        (Some(git_root), _) => git_root.join(git_prefix_at(cwd)),
         (None, Some(jj_root)) => jj_root,
         (None, None) => cwd.to_path_buf(),
     }
+}
+
+/// Where `cwd` is inside its worktree. Empty at the root of one.
+fn git_prefix_at(cwd: &Path) -> PathBuf {
+    git_stdout_at(cwd, &["rev-parse", "--show-prefix"])
+        .and_then(|prefix| String::from_utf8(prefix).ok())
+        .map(|prefix| PathBuf::from(prefix.trim_end_matches(['\n', '/'])))
+        .unwrap_or_default()
 }
 
 fn should_prefer_jj_root(git_root: &Path, jj_root: &Path) -> bool {
     jj_root != git_root && jj_root.starts_with(git_root)
 }
 
-fn resolve_git_project_root_at(cwd: &Path) -> Option<PathBuf> {
+fn git_stdout_at(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let mut cmd = std::process::Command::new("git");
-    cmd.args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .current_dir(cwd);
+    cmd.args(args).current_dir(cwd);
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("GIT_") {
             cmd.env_remove(key);
         }
     }
     let out = cmd.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let git_dir = path_from_command_stdout(&out.stdout)?;
+    out.status.success().then_some(out.stdout)
+}
+
+fn resolve_git_project_root_at(cwd: &Path) -> Option<PathBuf> {
+    let common_dir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let git_dir = path_from_command_stdout(&git_stdout_at(cwd, &common_dir)?)?;
     let root = if git_dir.file_name() == Some(std::ffi::OsStr::new(".git")) {
         git_dir.parent().map(Path::to_path_buf).unwrap_or(git_dir)
     } else {
@@ -1458,7 +1470,7 @@ path = "/Users/test/other"
     }
 
     #[test]
-    fn test_resolve_project_root_in_repo() {
+    fn test_resolve_project_root_in_repo_keeps_the_directory() {
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path().canonicalize().unwrap();
         run_git(&repo, &["init", "-q"]);
@@ -1466,7 +1478,7 @@ path = "/Users/test/other"
         let subdir = repo.join("src");
         std::fs::create_dir_all(&subdir).unwrap();
 
-        assert_eq!(resolve_project_root_at(&subdir), repo);
+        assert_eq!(resolve_project_root_at(&subdir), subdir);
     }
 
     #[test]
@@ -1498,6 +1510,10 @@ path = "/Users/test/other"
         let worktree_path = worktree_path.canonicalize().unwrap();
 
         assert_eq!(resolve_project_root_at(&worktree_path), main_repo);
+
+        let subdir = worktree_path.join("apps/web");
+        std::fs::create_dir_all(&subdir).unwrap();
+        assert_eq!(resolve_project_root_at(&subdir), main_repo.join("apps/web"));
     }
 
     #[test]
@@ -1517,7 +1533,7 @@ path = "/Users/test/other"
         std::fs::create_dir_all(&subdir).unwrap();
 
         assert_eq!(resolve_git_project_root_at(&subdir), Some(repo.clone()));
-        assert_eq!(resolve_project_root_at(&subdir), repo);
+        assert_eq!(resolve_project_root_at(&subdir), subdir);
     }
 
     #[test]
@@ -1607,6 +1623,75 @@ path = "/Users/test/other"
             Some(default_workspace.clone())
         );
         assert_eq!(resolve_project_root_at(&subdir), default_workspace);
+    }
+
+    /// A folder around repositories, a directory of a repository and a whole
+    /// repository are registered; each is found from inside, also from linked
+    /// worktrees elsewhere, and not through a link that leads out.
+    #[test]
+    fn projects_of_every_layout_are_found_from_their_checkouts_and_worktrees() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let repository = |path: &str, directory: &str| {
+            let path = home.join(path);
+            std::fs::create_dir_all(path.join(directory)).unwrap();
+            run_git(&path, &["init", "-q"]);
+            run_git(&path, &["config", "user.email", "test@example.com"]);
+            run_git(&path, &["config", "user.name", "Test"]);
+            std::fs::write(path.join(directory).join("file"), "").unwrap();
+            run_git(&path, &["add", "."]);
+            run_git(&path, &["commit", "-q", "-m", "init"]);
+            path
+        };
+        let worktree = |of: &Path, name: &str| {
+            let path = home.join(name);
+            run_git(of, &["worktree", "add", "-q", path.to_str().unwrap()]);
+        };
+        let market = repository("tradebananas/market_processor", "src");
+        let mono = repository("mono", "apps/web");
+        repository("outside", "src");
+        worktree(&market, "market-task");
+        worktree(&mono, "mono-task");
+        std::fs::create_dir(mono.join("docs")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(home.join("outside"), home.join("tradebananas/link")).unwrap();
+
+        let projects: Projects = ["tradebananas", "mono", "mono/apps/web"]
+            .map(|path| {
+                let section = ProjectSection {
+                    id: path.to_string(),
+                    path: home.join(path).to_str().unwrap().to_string(),
+                };
+                (path.replace('/', "-"), section)
+            })
+            .into();
+        let found = |cwd: &str| {
+            let cwd = home.join(cwd).canonicalize().unwrap();
+            find_project_by_path(&projects, &resolve_project_root_at(&cwd))
+                .ok()
+                .map(|(_, project)| project.id.clone())
+        };
+
+        for (cwd, project) in [
+            ("tradebananas", Some("tradebananas")),
+            ("tradebananas/market_processor", Some("tradebananas")),
+            ("tradebananas/market_processor/src", Some("tradebananas")),
+            ("market-task/src", Some("tradebananas")),
+            ("mono/docs", Some("mono")),
+            ("mono/apps/web", Some("mono/apps/web")),
+            ("mono-task/apps/web", Some("mono/apps/web")),
+            ("mono-task/apps", Some("mono")),
+            ("outside/src", None),
+        ] {
+            assert_eq!(found(cwd).as_deref(), project, "{cwd}");
+        }
+        #[cfg(unix)]
+        assert_eq!(found("tradebananas/link/src"), None);
+
+        // Also when the folder is inside an unrelated repository.
+        run_git(&home, &["init", "-q"]);
+        assert_eq!(found("tradebananas").as_deref(), Some("tradebananas"));
+        assert!(!home.join("tradebananas/.git").exists());
     }
 
     #[test]

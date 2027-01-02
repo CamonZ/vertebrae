@@ -3,6 +3,8 @@ use std::process::Command;
 
 use hegel::{HealthCheck, TestCase, generators as gs};
 
+use vertebrae_sacrum_client::DeclaredRepository;
+
 use super::*;
 
 fn git(directory: &Path, args: &[&str]) {
@@ -187,30 +189,55 @@ fn a_scan_that_did_not_see_everything_says_so_and_keeps_to_known_checkouts() {
     }
 }
 
-/// Sacrum applies a complete snapshot by replacing and a partial one by adding.
+fn declared(n: usize) -> DeclaredRepository {
+    serde_json::from_value(json!({
+        "id": uuid::Uuid::from_u128(n as u128),
+        "project_id": uuid::Uuid::from_u128(1),
+        "name": format!("repository-{n}"),
+        "origin": format!("host/team/{n}"),
+    }))
+    .unwrap()
+}
+
+/// Sacrum applies a complete snapshot by replacing and a partial one by adding,
+/// both for projects and for repositories.
 #[hegel::test]
 fn snapshots_add_up_to_the_inventory(tc: TestCase) {
-    let count = tc.draw(gs::sampled_from(vec![0, 1, 2, 499, 500, 501, 1000, 1203]));
+    let count = || tc.draw(gs::sampled_from(vec![0, 1, 2, 499, 500, 501, 1000, 1203]));
     let sequence = tc.draw(gs::integers::<u32>().min_value(1).max_value(1000));
+    let repositories = tc.draw(gs::booleans()).then(|| {
+        (0..count())
+            .map(|n| ObservedRepository {
+                declared: declared(n),
+                observation: Ok(format!("{n:040}")),
+            })
+            .collect::<Vec<_>>()
+    });
     let inventory = Inventory {
-        project_ids: (0..count).map(|n| format!("id-{n}")).collect(),
+        project_ids: (0..count()).map(|n| format!("id-{n}")).collect(),
+        repositories,
         complete: tc.draw(gs::booleans()),
     };
 
     let snapshots = inventory.snapshots("g", sequence);
 
+    let mut fields = BTreeSet::from(["version", "generation", "sequence", "complete", "checkouts"]);
+    let version = match inventory.repositories {
+        None => 1,
+        Some(_) => {
+            fields.extend(["ttl_seconds", "repositories"]);
+            2
+        }
+    };
     let mut listed = BTreeSet::new();
+    let mut seen = Vec::new();
     for (snapshot, expected) in snapshots.iter().zip(sequence..) {
-        let fields: BTreeSet<&str> = snapshot
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
+        let object = snapshot.as_object().unwrap();
         assert_eq!(
-            fields,
-            BTreeSet::from(["version", "generation", "sequence", "complete", "checkouts"])
+            object.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            fields
         );
+        assert_eq!(snapshot["version"], version);
         assert_eq!(snapshot["sequence"], expected);
         let checkouts = snapshot["checkouts"].as_array().unwrap();
         assert!(checkouts.len() <= 500);
@@ -218,18 +245,46 @@ fn snapshots_add_up_to_the_inventory(tc: TestCase) {
             assert_eq!(checkout.as_object().unwrap().len(), 1);
             assert!(listed.insert(checkout["project_id"].as_str().unwrap().to_owned()));
         }
+        if version == 2 {
+            let repositories = snapshot["repositories"].as_array().unwrap();
+            assert!(repositories.len() <= 500);
+            assert!((1..=300).contains(&snapshot["ttl_seconds"].as_u64().unwrap()));
+            seen.extend(repositories.iter().cloned());
+        }
         assert_eq!(
             snapshot["complete"],
             inventory.complete && snapshots.len() == 1
         );
     }
     assert_eq!(listed, inventory.project_ids);
+    let observed = inventory.repositories.iter().flatten();
+    assert_eq!(
+        seen,
+        observed.map(ObservedRepository::report).collect::<Vec<_>>()
+    );
 }
 
 #[test]
 fn only_an_inventory_of_the_known_version_is_opened() {
-    let opened = json!({"version": 1, "generation": "g", "sequence": 0});
-    assert_eq!(parse_opened(&opened).unwrap(), ("g".to_owned(), 0));
+    for (versions, takes_repositories) in [
+        (None, false),
+        (Some(json!([1])), false),
+        (Some(json!([1, 2])), true),
+        (Some(json!([1, 2, 3])), true),
+    ] {
+        let mut opened = json!({"version": 1, "generation": "g", "sequence": 0});
+        if let Some(versions) = versions {
+            opened["versions"] = versions;
+        }
+        assert_eq!(
+            parse_opened(&opened).unwrap(),
+            Opened {
+                generation: "g".to_owned(),
+                sequence: 0,
+                takes_repositories,
+            }
+        );
+    }
 
     for response in [
         json!({}),

@@ -272,6 +272,32 @@ async fn refusal(client: &GraphqlClient, operation: &str) -> DaemonServiceError 
 }
 
 #[tokio::test]
+async fn declared_repositories_of_all_projects_are_listed() {
+    let row = |name: &str| {
+        json!({
+            "id": repository(), "project_id": project(), "name": name,
+            "origin": format!("example.com/team/{name}"),
+        })
+    };
+    let server = answering(json!({ "data": { "projects": [
+        { "repositories": [row("market_processor"), row("trade_gateway")] },
+        { "repositories": [] },
+        { "repositories": [row("app")] },
+    ] } }))
+    .await;
+
+    let listed = client(&server).list_declared_repositories().await.unwrap();
+
+    let names: Vec<&str> = listed.iter().map(|found| found.name.as_str()).collect();
+    assert_eq!(names, ["market_processor", "trade_gateway", "app"]);
+    assert_eq!(listed[1].origin, "example.com/team/trade_gateway");
+    assert_eq!(
+        (listed[1].id, listed[1].project_id),
+        (repository(), project())
+    );
+}
+
+#[tokio::test]
 async fn an_older_sacrum_supports_no_policy_but_still_lists_checkouts() {
     let old: serde_json::Map<String, Value> = serde_json::from_str(OLD_SACRUM).unwrap();
     assert_eq!(old.len(), 8);
