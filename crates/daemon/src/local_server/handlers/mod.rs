@@ -899,14 +899,6 @@ async fn dispatch_inner(
                     .map_err(ApiError::bad_request)
             })
         }
-        LocalServerRequest::CloseAppForUpdate => match updates(state) {
-            Ok(updates) => updates
-                .close_app()
-                .await
-                .map(LocalServerResult::UpdateStatus)
-                .map_err(ApiError::bad_request),
-            Err(error) => Err(error),
-        },
         LocalServerRequest::SetProjectLocation {
             connection_id,
             project_id,

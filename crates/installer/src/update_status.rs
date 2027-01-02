@@ -36,7 +36,7 @@ pub enum UpdateProgress {
         received_bytes: u64,
         total_bytes: u64,
     },
-    /// Downloaded and verified. It is installed once `reason` is over.
+    /// Goes on once `reason` is over.
     Waiting {
         version: String,
         reason: ActiveWork,
@@ -65,14 +65,16 @@ pub enum UpdateProgress {
     },
 }
 
-/// What an update would interrupt.
+/// What an update waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ActiveWork {
     WorkflowStep,
     Chat,
-    /// The desktop app has to be closed to be replaced.
+    /// The release is installed and its daemon works. Only the desktop app
+    /// still runs the previous one. It saves its work and quits, and the daemon
+    /// opens it again.
     OpenApp,
 }
 

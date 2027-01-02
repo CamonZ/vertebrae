@@ -28,13 +28,13 @@ use vertebrae_installer::daemon_control::StoppedDaemon;
 use vertebrae_installer::daemon_probe::{probe_readiness, resolve_socket_path};
 use vertebrae_installer::update_machine::JournalObserver;
 use vertebrae_installer::{
-    ApprovedUpdateCallbacks, ApprovedUpdateContext, BinaryTransaction, DAEMON_BIN,
+    ApprovedUpdateCallbacks, ApprovedUpdateContext, BinaryRelease, BinaryTransaction, DAEMON_BIN,
     DAEMON_HOST_LOCK_FILENAME, DaemonCallbacks, DaemonRelease, DurableJournalRecord,
     InstallerError, RefreshScope, ReleasePlan, RestartedApp, ServiceRelaunch, ServiceStatus,
     StartupDaemonRegistration, UpdateJournalStore, UpdatePhase, consume_restart_reservation,
     default_update_journal_dir, empty_result, execute_approved_update_transaction,
-    finish_startup_refresh, guard_installed_components, host_lock_is_free, inspect_daemon_binary,
-    reconcile_post_restart_journal,
+    guard_installed_components, host_lock_is_free, inspect_daemon_binary,
+    reconcile_post_restart_journal, replace_installed_tools,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -74,7 +74,8 @@ struct World {
     app: Cell<&'static str>,
     gui: Cell<&'static str>,
     daemon: RefCell<Option<Running>>,
-    refreshing: Cell<bool>,
+    /// Whether only the tools of the running app are installed.
+    tools_only: Cell<bool>,
     applied: Cell<bool>,
     stop_attempted: Cell<bool>,
     slow_starts: Cell<usize>,
@@ -109,7 +110,7 @@ impl World {
             app: Cell::new("old"),
             gui: Cell::new("old"),
             daemon: RefCell::new(None),
-            refreshing: Cell::new(false),
+            tools_only: Cell::new(false),
             applied: Cell::new(false),
             stop_attempted: Cell::new(false),
             slow_starts: Cell::new(plan.slow_starts),
@@ -356,8 +357,8 @@ impl World {
     // ---- What the updater calls ----
 
     fn start(&self, release: &DaemonRelease) -> Result<ServiceRelaunch, InstallerError> {
-        let going_back = !self.refreshing.get() && self.phase().0 == "undo";
-        if self.refreshing.get() && !self.applied.replace(true) {
+        let going_back = !self.tools_only.get() && self.phase().0 == "undo";
+        if self.tools_only.get() && !self.applied.replace(true) {
             self.record(Some("Apply"));
         }
         let stale = self.plan.fault == "stale";
@@ -459,7 +460,7 @@ impl World {
             .join(DAEMON_BIN);
         let previous = inspect_daemon_binary(&installed).unwrap().known();
         assert_eq!(previous.is_none(), self.is_legacy(self.staged()));
-        self.refreshing.set(false);
+        self.tools_only.set(false);
         self.stop_attempted.set(false);
         // A second approval over an unfinished one changes no phase.
         if self.phase().0 == "prepared" {
@@ -533,8 +534,9 @@ impl World {
         }
     }
 
-    /// Open the app: the service manager, the startup refresh, and the check of
-    /// an unfinished update all run, as in the GUI.
+    /// Open the app: the startup refresh, the service manager, and the check of
+    /// an unfinished update all run, as in the GUI. The user then installs the
+    /// tools of this app where a running daemon kept them from being replaced.
     fn restart(self: &Rc<Self>) {
         self.gui.set(self.app.get());
         self.record(Some("GuiStart"));
@@ -543,6 +545,7 @@ impl World {
 
     fn open_app(self: &Rc<Self>) {
         let app = self.release(self.gui.get());
+        self.refresh(&app);
         if self.daemon.borrow().is_none() {
             self.boot();
             self.record(Some("ServiceStart"));
@@ -552,7 +555,7 @@ impl World {
         }
         let running = self.daemon.borrow().as_ref().unwrap().name;
         if self.staged() != self.gui.get() || running != self.gui.get() {
-            self.refresh(&app);
+            self.install_tools(&app);
         }
         let before = self.phase().0;
         let restarted = RestartedApp {
@@ -580,21 +583,47 @@ impl World {
         }
     }
 
-    fn refresh(self: &Rc<Self>, app: &DaemonRelease) {
-        let previous = match guard_installed_components(app) {
-            Ok(previous) => previous.known(),
+    /// The previous daemon, unless this app may not replace it.
+    fn replaceable(&self, app: &DaemonRelease) -> Option<BinaryRelease> {
+        match guard_installed_components(app) {
+            Ok(previous) => Some(previous),
             Err(InstallerError::UpdateHeld { .. }) => {
                 assert_eq!(self.gui.get(), "old");
-                return;
+                None
             }
             Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// `refresh_managed_components`, which also asks the service manager whether
+    /// a daemon runs.
+    fn refresh(&self, app: &DaemonRelease) {
+        let runs = !host_lock_is_free(&self.lock_path()).unwrap();
+        assert_eq!(runs, self.daemon.borrow().is_some());
+        if runs || self.staged() == self.gui.get() || self.replaceable(app).is_none() {
+            return;
+        }
+
+        let stopped = StoppedDaemon::hold(&self.lock_path()).unwrap();
+        let source = self.bundle.join(self.gui.get());
+        BinaryTransaction::activate(&[(DAEMON_BIN, &source)])
+            .unwrap()
+            .commit();
+        drop(stopped);
+        self.record(Some("Refresh"));
+    }
+
+    fn install_tools(self: &Rc<Self>, app: &DaemonRelease) {
+        let Some(previous) = self.replaceable(app) else {
+            return;
         };
-        self.refreshing.set(true);
+        let previous = previous.known();
+        self.tools_only.set(true);
         self.applied.set(false);
         self.stop_attempted.set(false);
         let source = self.bundle.join(self.gui.get());
         let transaction = BinaryTransaction::prepare(&[(DAEMON_BIN, &source)]).unwrap();
-        self.record(Some("Refresh"));
+        self.record(Some("InstallTools"));
         let plan = ReleasePlan {
             target: app.clone(),
             previous,
@@ -604,7 +633,7 @@ impl World {
             replaces_daemon: true,
             registration: StartupDaemonRegistration::Loaded,
         };
-        let outcome = finish_startup_refresh(transaction, scope, &plan, &mut self.callbacks());
+        let outcome = replace_installed_tools(transaction, scope, &plan, &mut self.callbacks());
         if outcome.is_err() {
             self.record(Some("Check"));
         }
@@ -862,4 +891,26 @@ fn a_skipped_release_is_bootstrapped_by_the_app_installed_by_hand() {
         assert!(world.probe(&world.release("new")).is_ok());
         assert_eq!(stored_schema(&world.data_dir).unwrap(), Some(11));
     });
+}
+
+#[test]
+fn the_starting_app_replaces_only_a_stopped_daemon() {
+    for case in ["same", "both", "unknown"] {
+        run(&format!("startup-{case}"), plan(case, "none"), |world| {
+            world.app.set("new");
+            world.gui.set("new");
+            world.record(Some("ManualInstall"));
+
+            let app = world.release("new");
+            world.refresh(&app);
+            assert_eq!(world.staged(), "old", "{case}");
+            assert_eq!(world.daemon.borrow().as_ref().unwrap().name, "old");
+
+            world.kill_daemon();
+            world.record(Some("DaemonCrash"));
+            world.open_app();
+            assert_eq!(world.staged(), "new", "{case}");
+            assert!(world.probe(&app).is_ok(), "{case}");
+        });
+    }
 }

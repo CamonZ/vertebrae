@@ -216,7 +216,7 @@ pub fn guard_installed_components(app: &DaemonRelease) -> Result<BinaryRelease, 
     Ok(staged)
 }
 
-/// What a startup refresh replaces.
+/// What an installation of tools replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RefreshScope {
     /// Whether the bundled daemon is among the replaced binaries.
@@ -224,9 +224,9 @@ pub struct RefreshScope {
     pub registration: StartupDaemonRegistration,
 }
 
-/// Install the components bundled with the running app and restart the
-/// registered daemon on them, going back only when that is proven safe.
-pub fn finish_startup_refresh(
+/// Install the tools the user chose and restart the registered daemon on them,
+/// going back only when that is proven safe.
+pub fn replace_installed_tools(
     transaction: BinaryTransaction,
     scope: RefreshScope,
     plan: &ReleasePlan,
@@ -610,7 +610,7 @@ mod tests {
         registration: StartupDaemonRegistration,
         plan: &ReleasePlan,
     ) -> Result<(), InstallerError> {
-        finish_startup_refresh(
+        replace_installed_tools(
             installation.prepare().unwrap(),
             RefreshScope {
                 replaces_daemon: true,

@@ -25,8 +25,8 @@ Init ==
          crashes |-> 0, wrong |-> FALSE]
 
 At(p) == s.pc = p
-\* `goal` is the running app's own release when its startup installs components.
-Refreshing == s.goal = s.gui
+\* `goal` is the running app's own release when only its tools are installed.
+ToolsOnly == s.goal = s.gui
 Serves(r) == Protocol(r) = Protocol(s.gui) /\ Schema(r) = Schema(s.gui)
 Stale == fault = "stale"
 
@@ -40,7 +40,7 @@ Accepts(r) ==
 CanGoBack ==
  \/ Bug = "legacy"
  \/ /\ Known(s.backup) /\ s.db <= Schema(s.backup) /\ Serves(s.backup)
-    /\ ~(s.backup = s.goal /\ ~Refreshing)
+    /\ ~(s.backup = s.goal /\ ~ToolsOnly)
 
 \* guard_bundled_components
 MayRefresh ==
@@ -55,9 +55,16 @@ GuiStart ==
  /\ UNCHANGED world
  /\ At("off")
  /\ s' = [s EXCEPT !.pc = "idle", !.gui = s.app]
-\* A daemon of another release still runs when an earlier start was interrupted
-\* after installing the binary.
+\* The starting app replaces the installed daemon only while none runs, and holds
+\* the daemon host lock meanwhile. ServiceStart then starts it.
 Refresh ==
+ /\ UNCHANGED world
+ /\ At("idle") /\ s.staged # s.gui /\ ~s.lock /\ MayRefresh
+ /\ s.procs = {} \/ Bug = "eager"
+ /\ s' = [s EXCEPT !.staged = s.gui, !.procs = {}, !.ready = FALSE]
+\* The user installs the tools of the app, which restarts a running daemon. An
+\* earlier attempt may have been interrupted after installing the binary.
+InstallTools ==
  /\ UNCHANGED world
  /\ At("idle") /\ (s.staged # s.gui \/ ~(s.procs \subseteq {s.gui})) /\ MayRefresh
  /\ s' = [s EXCEPT !.pc = "apply", !.goal = s.gui, !.backup = s.staged,
@@ -79,7 +86,7 @@ ManualInstall ==
 Apply ==
  /\ UNCHANGED world
  /\ At("apply")
- /\ s' = [s EXCEPT !.staged = s.goal, !.pc = IF Refreshing THEN "start" ELSE "journal"]
+ /\ s' = [s EXCEPT !.staged = s.goal, !.pc = IF ToolsOnly THEN "start" ELSE "journal"]
 JournalInstalled ==
  /\ UNCHANGED world
  /\ At("journal")
@@ -98,7 +105,7 @@ Boot ==
 Probe ==
  /\ UNCHANGED world
  /\ At("wait") /\ Accepts(s.goal)
- /\ s' = [s EXCEPT !.pc = IF Refreshing THEN "idle" ELSE "gui", !.verified = TRUE,
+ /\ s' = [s EXCEPT !.pc = IF ToolsOnly THEN "idle" ELSE "gui", !.verified = TRUE,
           !.wrong = @ \/ ~Proven(s.goal)]
 \* A slow daemon may still be migrating when the updater gives up.
 Timeout ==
@@ -106,7 +113,7 @@ Timeout ==
  /\ At("wait") /\ ~Accepts(s.goal)
  /\ fault \in {"daemon","stale"} \/ Bug = "legacy" \/ s.slow < 2
  /\ s' = [s EXCEPT !.slow = IF @ < 2 THEN @ + 1 ELSE @,
-          !.pc = IF s.tries < 2 /\ ~Refreshing THEN "start" ELSE "check"]
+          !.pc = IF s.tries < 2 /\ ~ToolsOnly THEN "start" ELSE "check"]
 InstallGui ==
  /\ UNCHANGED world
  /\ At("gui") /\ fault # "gui" /\ (fault = "guiOnce" => s.failed)
@@ -123,8 +130,8 @@ JournalLaunched ==
  /\ At("launch") /\ s' = [s EXCEPT !.journal = "launched", !.pc = "off"]
 
 \* ---- Going back or holding ----
-Held(t) == [t EXCEPT !.pc = "idle", !.held = @ \/ ~Refreshing,
-            !.journal = IF Bug = "forget" /\ ~Refreshing THEN "rolled" ELSE @]
+Held(t) == [t EXCEPT !.pc = "idle", !.held = @ \/ ~ToolsOnly,
+            !.journal = IF Bug = "forget" /\ ~ToolsOnly THEN "rolled" ELSE @]
 Check ==
  /\ UNCHANGED world
  /\ At("check")
@@ -139,7 +146,7 @@ Recheck ==
  /\ UNCHANGED world
  /\ At("recheck")
  /\ s' = IF CanGoBack \/ Bug = "race"
-         THEN [s EXCEPT !.pc = "restore", !.journal = IF Refreshing THEN @ ELSE "undo"]
+         THEN [s EXCEPT !.pc = "restore", !.journal = IF ToolsOnly THEN @ ELSE "undo"]
          ELSE Held([s EXCEPT !.lock = FALSE])
 Restore ==
  /\ UNCHANGED world
@@ -153,7 +160,7 @@ StartOld ==
 JournalRolled ==
  /\ UNCHANGED world
  /\ At("rolled")
- /\ s' = [s EXCEPT !.pc = "idle", !.journal = IF Refreshing THEN @ ELSE "rolled"]
+ /\ s' = [s EXCEPT !.pc = "idle", !.journal = IF ToolsOnly THEN @ ELSE "rolled"]
 
 \* ---- After the restart: reconcile_post_restart_journal ----
 Finish ==
@@ -190,13 +197,13 @@ DaemonCrash ==
  /\ s.procs # {} /\ ~Stale /\ s.crashes < Crashes
  /\ s' = [s EXCEPT !.procs = {}, !.ready = FALSE, !.crashes = @ + 1]
 
-Updater == \/ GuiStart \/ Refresh \/ Apply \/ JournalInstalled \/ Unload \/ Boot \/ Probe
+Updater == \/ GuiStart \/ Refresh \/ InstallTools \/ Apply \/ JournalInstalled \/ Unload \/ Boot \/ Probe
            \/ InstallGui \/ GuiFails \/ JournalReserved \/ JournalLaunched
            \/ Check \/ Stop \/ Recheck \/ Restore \/ StartOld \/ JournalRolled
            \/ Finish \/ Ambiguous
 Daemon == Migrate \/ Ready \/ ServiceStart
 Next == Updater \/ Daemon \/ Approve \/ ManualInstall \/ Timeout \/ Crash \/ DaemonCrash
-\* The user retries, the service manager restarts the daemon, and in the end
+\* The user retries or installs the tools, the service manager restarts the daemon, and in the end
 \* replaces an app that no update can replace. Only a proven daemon or a
 \* timeout ends the wait, and a timeout is certain only for a lasting fault.
 Lasting == fault \in {"daemon","stale"} /\ Timeout
@@ -225,6 +232,8 @@ TargetKept ==
  (s.gui = "old" /\ s.app = "old" /\ s.staged = "new") => s.journal \in Pending \cup {"undo"}
 HeldKeepsTarget == s.held => s.staged = "new"
 SchemaMonotone == [][s'.db >= s.db]_vars
+\* Opening the app interrupts no daemon, whatever its release.
+StartupKeepsDaemon == [][GuiStart \/ Refresh => s'.procs = s.procs /\ s'.ready = s.ready]_vars
 
 \* The reported incident: an update restored the old daemon on schema 11.
 \* Checked only as a negative control of the legacy updater.

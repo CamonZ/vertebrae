@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { reconcileUpdateAfterRestart, updateRequest } from "./appUpdate";
+import {
+  offeredVersion,
+  reconcileUpdateAfterRestart,
+  restartVersion,
+  updateFailure,
+} from "./appUpdate";
+import type { UpdateStatus } from "./bindings";
 import { useNotificationStore } from "./stores";
 import { EVERY_PROGRESS, OFFER, updateStatus } from "./test/updateStatus";
 import { resetApplicationNoticesForTests } from "./utils/applicationNotice";
@@ -9,22 +15,20 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 const invokeMock = vi.mocked(invoke);
 
-describe("updateRequest", () => {
-  it("asks for a restart only while the open app is in the way", () => {
-    const restarts = EVERY_PROGRESS.filter(
-      (progress) => updateRequest(updateStatus({ progress }))?.kind === "restart"
-    );
-    expect(restarts).toEqual([
+const progressWhere = (holds: (status: UpdateStatus) => boolean) =>
+  EVERY_PROGRESS.filter((progress) =>
+    holds(updateStatus({ progress, available: OFFER }))
+  );
+
+describe("what an update needs", () => {
+  it("restarts the app only once nothing else is left to do", () => {
+    expect(progressWhere((status) => restartVersion(status) !== null)).toEqual([
       { state: "waiting", version: OFFER.version, reason: "open_app" },
     ]);
   });
 
   it("offers a version only while no update is unfinished", () => {
-    const offers = EVERY_PROGRESS.filter(
-      (progress) =>
-        updateRequest(updateStatus({ progress, available: OFFER }))?.kind ===
-        "install"
-    );
+    const offers = progressWhere((status) => offeredVersion(status) !== null);
     expect(offers.map(({ state }) => state)).toEqual([
       "none",
       "installed",
@@ -32,6 +36,20 @@ describe("updateRequest", () => {
       "rolled_back",
       "held",
     ]);
+  });
+
+  it("names a failure until that version runs", () => {
+    const failures = progressWhere((status) => updateFailure(status) !== null);
+    expect(failures.map(({ state }) => state)).toEqual([
+      "failed",
+      "rolled_back",
+      "held",
+    ]);
+
+    const succeededLater = progressWhere(
+      (status) => updateFailure({ ...status, version: OFFER.version }) !== null
+    );
+    expect(succeededLater.map(({ state }) => state)).toEqual(["held"]);
   });
 });
 

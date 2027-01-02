@@ -1206,10 +1206,6 @@ pub enum LocalServerRequest {
         version: String,
         build: String,
     },
-    /// Install the update that waits for the app. Only the app sends it, with
-    /// the user's work saved, and quits once it succeeds. The daemon opens the
-    /// app again.
-    CloseAppForUpdate,
     SetProjectLocation {
         connection_id: String,
         project_id: ProjectId,

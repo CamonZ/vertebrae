@@ -11,7 +11,7 @@ use crate::daemon_control::{ServiceReplacer, worktree_directory};
 use crate::error::InstallerError;
 use crate::release::{DaemonRelease, spawn_query, wait_for_answer};
 use crate::rollback::{
-    DaemonCallbacks, RefreshScope, ReleasePlan, finish_startup_refresh, guard_installed_components,
+    DaemonCallbacks, RefreshScope, ReleasePlan, guard_installed_components, replace_installed_tools,
 };
 use crate::service::{ServiceStatus, keep_running_after_logout, register_service, service_status};
 use crate::update_machine::{
@@ -77,7 +77,7 @@ pub fn install_bundle(
         app: previous.clone().unwrap_or_else(|| release.clone()),
         previous,
     };
-    finish_startup_refresh(
+    replace_installed_tools(
         transaction,
         scope,
         &plan,

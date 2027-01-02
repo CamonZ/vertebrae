@@ -131,23 +131,23 @@ takes a few seconds.
 
 | Check | States | Result |
 | --- | ---: | --- |
-| upgrade (all cases and faults) | 61860 | ok |
-| same / protocol / schema / both / unknown | 14793 / 12661 / 12614 / 12614 / 9178 | ok |
+| upgrade (all cases and faults) | 62224 | ok |
+| same / protocol / schema / both / unknown | 14903 / 12785 / 12679 / 12679 / 9178 | ok |
 | legacy rollback 9 to 11 (no crashes) | 363 | NoIncident violated |
-| legacy (no proof, no guard, chat probe) | 8294 | NoIncompatibleRestore violated |
+| legacy (no proof, no guard, chat probe) | 8581 | NoIncompatibleRestore violated |
 | race (no second check after stopping) | 20833 | NoIncompatibleRestore violated |
-| noguard (startup refresh unguarded) | 8274 | NoIncompatibleRestore violated |
-| skip (any answer passes the probe) | 1924 | NoUnverifiedTarget violated |
+| noguard (installed tools unguarded) | 8561 | NoIncompatibleRestore violated |
+| skip (any answer passes the probe) | 2022 | NoUnverifiedTarget violated |
 | unlocked (previous daemon started without stopping) | 11237 | OneOwner violated |
-| forget (a held update ends its journal) | 10602 | TargetKept violated |
-| unfair (no fairness) | 61860 | Completes violated |
+| forget (a held update ends its journal) | 10612 | TargetKept violated |
+| eager (the starting app replaces a running daemon) | 124 | StartupKeepsDaemon violated |
+| unfair (no fairness) | 62224 | Completes violated |
 
 Counts of violated checks are the states explored when the check stopped.
 
-Checking the model found one more fault, now fixed: a startup refresh
-interrupted between installing the daemon and restarting it left the old daemon
-running for good, because the next start compared only files. `Refresh` and
-`install.rs` now also look at the daemon that runs.
+`StartupKeepsDaemon` says that opening the app interrupts no daemon, whatever
+its release: `Refresh` replaces files only while none runs. Bringing a running
+one to another release takes an update or `InstallTools`, which the user starts.
 
 ## Bounds and assumptions
 
@@ -168,8 +168,8 @@ running for good, because the next start compared only files. `Refresh` and
 
 Safety holds without fairness. `Completes` says that without a lasting fault
 the update ends with the new app and a proven new daemon. It assumes that the
-app is reopened, the daemon and service manager make progress, the user approves
-again (strong fairness), and transient failures are finite as above. For app
+app is reopened, the daemon and service manager make progress, the user installs
+the tools where they do not match, approves again (strong fairness), and transient failures are finite as above. For app
 installs that always fail it assumes that the user takes the manual step.
 `Rests` says that a lasting daemon fault always returns to an app that can act,
 within two starts.
@@ -188,7 +188,9 @@ within two starts.
 | Stop | `ServiceReplacer::stop`, `StoppedDaemon::hold` |
 | Restore, StartOld, JournalRolled | `RollbackProof::restore`, `execute_rollback` |
 | held | `ActiveUpdate::hold`, `held_reason` |
-| Refresh, MayRefresh | `refresh_stale_managed_components`, `guard_bundled_components`, `finish_startup_refresh` |
+| Refresh | `refresh_stale_managed_components`, `refresh_managed_components` |
+| InstallTools | `install_bundle`, `replace_installed_tools` |
+| MayRefresh | `guard_bundled_components` |
 | Finish, Ambiguous | `reconcile_post_restart_journal` |
 | ManualInstall | the manual step in `docs/update-recovery.md` |
 
@@ -197,12 +199,13 @@ within two starts.
 `crates/daemon/tests/updater_upgrade_conformance.rs` runs the real updater,
 journal, binary replacement, rollback proof, startup guard, socket probe, host
 lock and SQLite migrations in a temporary home directory. `conform.sh` checks
-all 326 recorded runs against Upgrade.cfg, naming every step. One run per
+all 329 recorded runs against Upgrade.cfg, naming every step. One run per
 instrumented point crashes there: before and after every journal write, after
 each migration commit, and around each service step, for every case with and
 without a failed app install. Others cover the migration that commits during the
 rollback check, a wrong process behind the socket, two timeouts with a safe
-rollback, and the manual step.
+rollback, the manual step, and an app that starts beside a running and then a
+stopped daemon.
 
 The service manager and the app bundle are simulated, and both releases run in
 the test process with configured versions, so launchd, systemd, code signing and

@@ -962,7 +962,7 @@ one review per branch, and opening it again returns it.
 
 | Symptom | Cause | Action |
 |---|---|---|
-| GUI shows **Daemon version mismatch** banner | Desktop app and running `vtb-daemon` have different `daemon_version` or `storage_schema_version` | Restart `vtb-daemon` from the updated installation (`launchctl`/`systemctl` or app relaunch); never delete `local-chat.db` to bypass version checks. |
+| GUI shows **Daemon version mismatch** banner | Desktop app and running `vtb-daemon` have different `daemon_version` or `storage_schema_version` | Install the update in Settings > Updates, or see [When the app starts](update-recovery.md#when-the-app-starts). Reopening the app leaves a running daemon alone. Never delete `local-chat.db` to bypass version checks. |
 | GUI shows **Daemon unavailable** | `vtb-daemon` is not running or socket path exceeds 104 bytes on macOS | Check `vtb-daemon` logs in `vertebrae_installer::data_dir()`, verify socket dir permissions (`0o700`) and socket mode (`0o600`), and ensure `XDG_RUNTIME_DIR`/data dir path is short. |
 | Second `vtb-daemon` exits immediately with `AlreadyRunning` | Existing daemon holds the `fs2` lock in `data_dir` | Inspect the running PID; stop the existing instance cleanly before starting another. |
 | Agent tool call receives `PermissionDenied` on control socket | Peer-PID ancestry guard blocked a daemon-spawned child process | Expected security behavior; approvals must be resolved by a non-child client (e.g. desktop GUI). |

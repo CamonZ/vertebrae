@@ -65,6 +65,10 @@ case $1 in
     program=$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$3") || exit 5
     begin "$program"
     touch "$manager/loaded" ;;
+  kickstart)
+    [ "$2" != -k ] || end
+    program=$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$HOME/Library/LaunchAgents/com.vertebrae.daemon.plist") || exit 5
+    alive || begin "$program" ;;
   bootout) end; rm "$manager/loaded" ;;
   *) exit 64 ;;
 esac
@@ -88,7 +92,9 @@ case $1 in
     else echo ActiveState=inactive; echo MainPID=0; fi ;;
   daemon-reload) ;;
   enable) touch "$manager/enabled" ;;
-  restart) end; begin "$(sed -n 's/^ExecStart=//p' "$unit" | sed "s|%h|$HOME|")" ;;
+  restart | start)
+    [ "$1" = start ] || end
+    alive || begin "$(sed -n 's/^ExecStart=//p' "$unit" | sed "s|%h|$HOME|")" ;;
   stop) end ;;
   *) exit 64 ;;
 esac
@@ -296,7 +302,7 @@ pub fn is_alive(pid: &str) -> bool {
     !zombie && signal("-0", pid)
 }
 
-fn signal(signal: &str, pid: &str) -> bool {
+pub fn signal(signal: &str, pid: &str) -> bool {
     Command::new("/bin/sh")
         .args([
             "-c",

@@ -1678,7 +1678,7 @@ pub struct DaemonLifecycleOutcome {
     pub message: String,
 }
 
-/// Daemon registration state inspected before a startup component refresh.
+/// Daemon registration state inspected before the daemon is replaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupDaemonRegistration {
     /// No daemon restart is needed (binary unchanged, disabled, or no service installed).
@@ -1686,12 +1686,10 @@ pub enum StartupDaemonRegistration {
     /// The OS service is currently loaded and should be reloaded normally.
     Loaded,
     /// On macOS, the LaunchAgent plist is installed and enabled, but not loaded in launchd.
-    /// Startup refresh must drain any detached daemon, wait for the host lock, and bootstrap.
     InstalledUnloaded,
 }
 
 pub const DAEMON_HOST_LOCK_FILENAME: &str = "vtb-daemon.lock";
-const DETACHED_DRAIN_ATTEMPTS: usize = 80;
 
 pub fn inspect_daemon_registration(daemon_changed: bool) -> Result<bool, InstallerError> {
     if !daemon_changed {
@@ -1706,37 +1704,6 @@ pub fn inspect_daemon_registration(daemon_changed: bool) -> Result<bool, Install
     match service_status() {
         Ok(ServiceStatus::NotLoaded) => Ok(false),
         Ok(ServiceStatus::Running { .. } | ServiceStatus::Loaded { .. }) => Ok(true),
-        Err(error) => Err(InstallerError::Update {
-            reason: format!(
-                "Could not inspect daemon service registration before activation: {error}"
-            ),
-        }),
-    }
-}
-
-pub fn inspect_startup_daemon_registration(
-    daemon_changed: bool,
-) -> Result<StartupDaemonRegistration, InstallerError> {
-    if !daemon_changed {
-        return Ok(StartupDaemonRegistration::NotRegistered);
-    }
-
-    #[cfg(target_os = "macos")]
-    if crate::macos::service_disabled()? {
-        return Ok(StartupDaemonRegistration::NotRegistered);
-    }
-
-    match service_status() {
-        Ok(ServiceStatus::Running { .. } | ServiceStatus::Loaded { .. }) => {
-            Ok(StartupDaemonRegistration::Loaded)
-        }
-        Ok(ServiceStatus::NotLoaded) => {
-            #[cfg(target_os = "macos")]
-            if crate::macos::plist_installed()? {
-                return Ok(StartupDaemonRegistration::InstalledUnloaded);
-            }
-            Ok(StartupDaemonRegistration::NotRegistered)
-        }
         Err(error) => Err(InstallerError::Update {
             reason: format!(
                 "Could not inspect daemon service registration before activation: {error}"
@@ -1769,48 +1736,6 @@ pub fn host_lock_is_free(lock_path: &Path) -> Result<bool, InstallerError> {
         }
         Err(_) => Ok(false),
     }
-}
-
-/// Gracefully stop an identified detached `vtb-daemon` holding this
-/// installation's host lock and wait until it exits and releases the lock.
-///
-/// Never signals a process unless `identify_daemon` positively identifies it
-/// as this installation's `vtb-daemon`.
-pub fn drain_detached_daemon_with<LockFree, Identify, Terminate, Alive, Wait>(
-    mut is_lock_free: LockFree,
-    mut identify_daemon: Identify,
-    mut send_sigterm: Terminate,
-    mut is_alive: Alive,
-    mut wait: Wait,
-) -> Result<(), InstallerError>
-where
-    LockFree: FnMut() -> Result<bool, InstallerError>,
-    Identify: FnMut() -> Result<u32, InstallerError>,
-    Terminate: FnMut(u32) -> Result<(), InstallerError>,
-    Alive: FnMut(u32) -> bool,
-    Wait: FnMut(),
-{
-    if is_lock_free()? {
-        return Ok(());
-    }
-
-    let pid = identify_daemon()?;
-    send_sigterm(pid)?;
-
-    for attempt in 0..DETACHED_DRAIN_ATTEMPTS {
-        if attempt > 0 {
-            wait();
-        }
-        if !is_alive(pid) && is_lock_free()? {
-            return Ok(());
-        }
-    }
-
-    Err(InstallerError::ServiceHealth {
-        reason: format!(
-            "Timed out waiting for detached vtb-daemon (PID {pid}) to exit and release the host lock"
-        ),
-    })
 }
 
 fn describe_untouched_daemon(
@@ -2052,66 +1977,6 @@ mod tests {
             assert!(fake.service.borrow().events.is_empty());
             assert_eq!(journal.unwrap().journal, UpdatePhase::Reserved);
         }
-    }
-
-    #[test]
-    fn a_detached_daemon_is_drained_only_once_identified_and_gone() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock_path = dir.path().join(DAEMON_HOST_LOCK_FILENAME);
-        let hold = || {
-            let lock = File::create(&lock_path).unwrap();
-            fs2::FileExt::try_lock_exclusive(&lock).unwrap();
-            lock
-        };
-
-        let mut lock = Some(hold());
-        let mut polls = 0;
-        drain_detached_daemon_with(
-            || host_lock_is_free(&lock_path),
-            || Ok(4242),
-            |pid| {
-                assert_eq!(pid, 4242);
-                Ok(())
-            },
-            |_| {
-                polls += 1;
-                if polls >= 3 {
-                    lock = None;
-                }
-                polls < 3
-            },
-            || {},
-        )
-        .unwrap();
-        assert!(host_lock_is_free(&lock_path).unwrap());
-
-        let _lock = hold();
-        let unidentified = drain_detached_daemon_with(
-            || host_lock_is_free(&lock_path),
-            || {
-                Err(InstallerError::ServiceHealth {
-                    reason: "unidentified process".into(),
-                })
-            },
-            |_| panic!("must never signal an unidentified process"),
-            |_| true,
-            || {},
-        );
-        assert!(
-            unidentified
-                .unwrap_err()
-                .to_string()
-                .contains("unidentified")
-        );
-        let stuck = drain_detached_daemon_with(
-            || host_lock_is_free(&lock_path),
-            || Ok(7777),
-            |_| Ok(()),
-            |_| true,
-            || {},
-        );
-        let error = stuck.unwrap_err().to_string();
-        assert!(error.contains("Timed out waiting for detached"), "{error}");
     }
 
     #[test]

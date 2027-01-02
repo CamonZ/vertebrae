@@ -8,7 +8,7 @@ import {
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Tooltip } from "./atoms/Tooltip";
 import { Icon } from "./atoms/Icon";
-import { updateRequest } from "../appUpdate";
+import { offeredVersion } from "../appUpdate";
 import { useUpdateStatus } from "../hooks/useAppUpdate";
 import { useLocalBackendUpdateStore } from "../stores/localBackendUpdateStore";
 import { THINKING_LINES_GALLERY_PATH } from "../devRoutes";
@@ -296,7 +296,7 @@ export function Sidebar() {
   );
   const hasUpdate =
     hasBackendUpdate ||
-    (updateStatus !== undefined && updateRequest(updateStatus) !== null);
+    (updateStatus !== undefined && offeredVersion(updateStatus) !== null);
   const chatExpanded = useChatPageShown();
   const previousPathname = useRef(location.pathname);
   const [galleriesVisible, setGalleriesVisible] = useState(false);

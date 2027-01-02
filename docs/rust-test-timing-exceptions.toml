@@ -80,6 +80,20 @@ kind = "real-timeout"
 reason = "A real timer must fire while the host call blocks its worker. Load only delays it."
 
 [[exception]]
+path = "crates/daemon/tests/app_startup.rs"
+function = "a_daemon_that_answers_late_keeps_running"
+code = "std::thread::sleep(Duration::from_millis(1500))"
+kind = "quiet-window"
+reason = "A suspended daemon must outlast a readiness check and be left alone. Load cannot fail this check."
+
+[[exception]]
+path = "crates/daemon/tests/app_startup.rs"
+function = "only_a_stopped_daemon_is_replaced_and_started"
+code = "std::thread::sleep(Duration::from_millis(20))"
+kind = "bounded-poll"
+reason = "Ends when the killed daemon released its lock. It is not a child, so nothing can wait for it."
+
+[[exception]]
 path = "crates/daemon/tests/enrollment.rs"
 function = "expired_credential_waits_for_reenrollment_instead_of_exiting"
 code = "tokio::time::sleep(Duration::from_secs(3))"
@@ -158,7 +172,7 @@ reason = "A lower bound: the client must not give up early. pass() moves the clo
 
 [[exception]]
 path = "crates/installer/src/bundle_update/tests.rs"
-function = "an_open_app_is_not_replaced"
+function = "an_open_app_stays_known_after_it_was_replaced"
 code = "std::thread::sleep(std::time::Duration::from_millis(50))"
 kind = "bounded-poll"
 reason = "Ends when the app is listed as open. The app exits after 60 s, which fails the test."

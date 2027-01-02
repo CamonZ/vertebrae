@@ -107,14 +107,14 @@ describe("first run in the app shell", () => {
     expect(machine.registerCalls()).toBe(1);
   });
 
-  it("keeps the checklist when stale managed binaries need a refresh", async () => {
-    world.machine = createFakeMachine({ ...readyMachine(), staleTools: true, agents: { claude: false, codex: false } });
+  it("goes straight to the page when installed tools have another version", async () => {
+    world.machine = createFakeMachine({ ...readyMachine(), staleTools: true });
     initializeProjectScope(testProjectScope);
     renderGuardedPage();
 
-    expect(await screen.findByRole("heading", { name: "Set up this machine" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Tasks" })).not.toBeInTheDocument();
-    await waitFor(() => { expect(screen.getByTestId("machine-row-tools-state")).toHaveTextContent("Needs setup"); });
+    expect(await screen.findByRole("heading", { name: "Tasks" })).toBeInTheDocument();
+    expect(screen.queryByTestId("machine-setup-checklist")).not.toBeInTheDocument();
+    expect(world.machine.installCalls).toEqual([]);
   });
 
   it("goes straight to the page when optional agents are missing on a ready machine", async () => {

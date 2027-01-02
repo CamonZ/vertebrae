@@ -19,6 +19,7 @@ use crate::service::{LAUNCHD_LABEL, ServiceStatus};
 #[cfg(target_os = "macos")]
 use crate::service::{
     SERVICE_HEALTH_POLL_INTERVAL, ServiceRelaunch, relaunch_registered_service_with,
+    start_stopped_service_with,
 };
 
 /// Return the user LaunchAgents plist path for the daemon.
@@ -231,6 +232,16 @@ pub(crate) fn relaunch_service_if_registered() -> Result<ServiceRelaunch, Instal
     relaunch_registered_service_with(service_status, kickstart_service, || {
         std::thread::sleep(SERVICE_HEALTH_POLL_INTERVAL)
     })
+}
+
+/// Without `-k`, launchd leaves a running service alone.
+#[cfg(target_os = "macos")]
+pub(crate) fn start_service_if_stopped() -> Result<ServiceRelaunch, InstallerError> {
+    start_stopped_service_with(
+        service_status,
+        || replacement::launchctl(&["kickstart", &kickstart_target(&user_id()?)]).map(drop),
+        || std::thread::sleep(SERVICE_HEALTH_POLL_INTERVAL),
+    )
 }
 
 #[cfg(target_os = "macos")]

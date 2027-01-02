@@ -138,7 +138,7 @@ function drawSnapshot(tc: TC): MachineSnapshot {
 }
 
 const found = (component: ComponentStatus) =>
-  (component.installed_at_symlink || component.on_path) && !component.needs_refresh;
+  component.installed_at_symlink || component.on_path;
 
 function expectedToolsOk(tools: MachineSnapshot["tools"]) {
   if (tools.status !== "ok") return tools.status === "error";

@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { isUnfinished } from "../../appUpdate";
+import { isUnfinished, updateFailure } from "../../appUpdate";
 import type { ActiveWork, OfferedUpdate, UpdateProgress, UpdateStatus } from "../../bindings";
 import { Button } from "../../components/atoms/Button";
 import { ModelProgress } from "../../components/settings/ModelProgress";
 import { downloadedPercent, formatSize } from "../../components/settings/vertebraeModel/vertebraeModel";
-import { useRestartForUpdate, useUpdateActions, useUpdateStatus } from "../../hooks/useAppUpdate";
+import { useRestartProblem, useUpdateActions, useUpdateStatus } from "../../hooks/useAppUpdate";
 import { errorMessage } from "../../query/commandResult";
 import type { LocalBackendUpdateState } from "../../stores/localBackendUpdateStore";
 import { BackendUpdatesSection } from "./BackendUpdatesSection";
@@ -44,15 +44,14 @@ function OfferCard({ offer, installing, onInstall }: {
         Build <span className="font-mono">{offer.build}</span>, {formatSize(offer.download_bytes)} to download.
       </p>
       <p>
-        It is installed once no chat or workflow step is running. You choose when Vertebrae restarts, and open tabs and unsent drafts are kept.
+        It is installed once no chat or workflow step is running. Vertebrae stays open meanwhile and restarts by itself at the end. Open tabs and unsent drafts are kept.
       </p>
     </UpdateCard>
   );
 }
 
-function WaitingCard({ version, reason, restarting, onRestart }: {
-  version: string; reason: ActiveWork; restarting: boolean; onRestart: () => void;
-}) {
+function WaitingCard({ version, reason }: { version: string; reason: ActiveWork }) {
+  const problem = useRestartProblem();
   if (reason !== "open_app") {
     return (
       <UpdateCard label="Waiting to install" title={`Vertebrae ${version}`} testId="settings-update-waiting">
@@ -61,18 +60,14 @@ function WaitingCard({ version, reason, restarting, onRestart }: {
     );
   }
   return (
-    <UpdateCard
-      label="Ready to install" title={`Vertebrae ${version}`} testId="settings-update-ready"
-      action={<Button variant="primary" onClick={onRestart} disabled={restarting} data-testid="settings-restart-for-update">{restarting ? "Restarting…" : "Restart to update"}</Button>}
-    >
-      <p>Vertebrae closes, is updated, and opens again. Open tabs and unsent drafts are saved first.</p>
+    <UpdateCard label="Restarting" title={`Vertebrae ${version}`} testId="settings-update-restarting">
+      <p>The update is installed. Vertebrae closes and opens again once your open tabs and unsent drafts are saved.</p>
+      {problem && <UpdateStateMessage intent="alert" testId="settings-update-restart-failed">{errorMessage(problem).replace(/\.?$/, ".")} Vertebrae tries again by itself.</UpdateStateMessage>}
     </UpdateCard>
   );
 }
 
-function ProgressCard({ progress, restarting, onRestart }: {
-  progress: UpdateProgress; restarting: boolean; onRestart: () => void;
-}) {
+function ProgressCard({ progress }: { progress: UpdateProgress }) {
   switch (progress.state) {
     case "downloading": {
       const { received_bytes: received, total_bytes: total, version } = progress;
@@ -84,19 +79,16 @@ function ProgressCard({ progress, restarting, onRestart }: {
       );
     }
     case "waiting":
-      return <WaitingCard version={progress.version} reason={progress.reason} restarting={restarting} onRestart={onRestart} />;
+      return <WaitingCard version={progress.version} reason={progress.reason} />;
     case "installing":
       return (
         <UpdateCard label="Installing" title={`Vertebrae ${progress.version}`} testId="settings-update-installing">
-          <p>New chats and workflow steps wait until the update is done.</p>
+          <p>New chats and workflow steps wait until the update is done. Then Vertebrae restarts by itself.</p>
         </UpdateCard>
       );
     case "failed":
-      return <UpdateStateMessage intent="alert" testId="settings-update-failed">The update to {progress.version} failed, and nothing was installed: {progress.reason}.</UpdateStateMessage>;
     case "rolled_back":
-      return <UpdateStateMessage intent="alert" testId="settings-update-rolled-back">The update to {progress.version} failed, and the previous version was restored: {progress.reason}.</UpdateStateMessage>;
     case "held":
-      return <UpdateStateMessage intent="alert" testId="settings-update-held">Vertebrae {progress.version} is installed, but did not prove to work: {progress.reason}.</UpdateStateMessage>;
     case "none":
     case "installed":
       return null;
@@ -105,23 +97,31 @@ function ProgressCard({ progress, restarting, onRestart }: {
 
 function UpdateDetails({ status }: { status: UpdateStatus }) {
   const { install } = useUpdateActions();
-  const restart = useRestartForUpdate(status);
   if (status.disabled) {
     return <UpdateStateMessage intent="status" testId="settings-updates-disabled">Vertebrae cannot update itself here. {status.disabled}.</UpdateStateMessage>;
   }
 
-  const offer = isUnfinished(status.progress) ? null : status.available;
-  const upToDate = !offer && !status.check_error && ["none", "installed"].includes(status.progress.state);
-  const actionError = install.error ?? restart.error;
+  const unfinished = isUnfinished(status.progress);
+  const offer = unfinished ? null : status.available;
+  const failure = updateFailure(status);
+  const upToDate = ![offer, status.check_error, failure, unfinished].some(Boolean);
   return (
     <>
       {status.check_error && <UpdateStateMessage intent="alert" testId="settings-update-check-failed">Could not look for a newer version: {status.check_error}.</UpdateStateMessage>}
-      {actionError && <UpdateStateMessage intent="alert" testId="settings-update-action-failed">{errorMessage(actionError).replace(/\.?$/, ".")}</UpdateStateMessage>}
-      <ProgressCard progress={status.progress} restarting={restart.isPending} onRestart={() => { restart.mutate(); }} />
+      {failure && <UpdateStateMessage intent="alert" testId="settings-update-failed">{failure}</UpdateStateMessage>}
+      {install.error && <UpdateStateMessage intent="alert" testId="settings-update-action-failed">{errorMessage(install.error).replace(/\.?$/, ".")}</UpdateStateMessage>}
+      <ProgressCard progress={status.progress} />
       {offer && <OfferCard offer={offer} installing={install.isPending} onInstall={() => { install.mutate(offer); }} />}
       {upToDate && <UpdateStateMessage intent="status" testId="settings-updates-current">Vertebrae is up to date.</UpdateStateMessage>}
     </>
   );
+}
+
+function DaemonProblem({ problem, status }: { problem: Error; status: UpdateStatus | undefined }) {
+  if (status?.progress.state === "installing") {
+    return <UpdateStateMessage intent="status" testId="settings-updates-replacing">The Vertebrae daemon does not answer while it is replaced.</UpdateStateMessage>;
+  }
+  return <UpdateStateMessage intent="alert" testId="settings-updates-unavailable">The Vertebrae daemon did not answer, so this may be out of date: {errorMessage(problem)}</UpdateStateMessage>;
 }
 
 function AppUpdates() {
@@ -146,7 +146,7 @@ function AppUpdates() {
           ]}
         />
       )}
-      {problem && <UpdateStateMessage intent="alert" testId="settings-updates-unavailable">The Vertebrae daemon did not answer, so this may be out of date: {errorMessage(problem)}</UpdateStateMessage>}
+      {problem && <DaemonProblem problem={problem} status={status} />}
       {status && <UpdateDetails status={status} />}
       {!status && !problem && <UpdateStateMessage intent="status" testId="settings-updates-loading">Asking the daemon for the installed version…</UpdateStateMessage>}
     </section>

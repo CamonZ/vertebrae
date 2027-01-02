@@ -19,14 +19,11 @@ const sqliteState: {
   drafts: Map<string, PersistedChatDraft>;
   callLog: string[];
   daemonAlive: boolean;
-  /** Why the daemon cannot install now. */
-  refusal: string | null;
 } = {
   workspace: null,
   drafts: new Map(),
   callLog: [],
   daemonAlive: true,
-  refusal: null,
 };
 
 vi.mock("./bindings", () => ({
@@ -93,14 +90,6 @@ vi.mock("./bindings", () => ({
       }
       return Promise.resolve({ status: "ok", data: null });
     },
-    closeAppForUpdate: () => {
-      sqliteState.callLog.push("closeAppForUpdate");
-      return Promise.resolve(
-        sqliteState.refusal
-          ? { status: "error", error: { message: sqliteState.refusal } }
-          : { status: "ok", data: null }
-      );
-    },
     quitApplication: () => {
       sqliteState.callLog.push("quitApplication");
       return Promise.resolve({ status: "ok", data: null });
@@ -128,7 +117,6 @@ describe("restarting the app for an update", () => {
     sqliteState.drafts.clear();
     sqliteState.callLog = [];
     sqliteState.daemonAlive = true;
-    sqliteState.refusal = null;
 
     const gen = chatWorkspacePersistence.activateScope(scope);
     chatWorkspacePersistence.markHydrated(scope, gen, EMPTY_WORKSPACE, false, {}, {});
@@ -160,8 +148,8 @@ describe("restarting the app for an update", () => {
   it("saves tabs and drafts before the app quits", async () => {
     await restartForUpdate();
 
-    expect(sqliteState.callLog.slice(-2)).toEqual(["closeAppForUpdate", "quitApplication"]);
-    expect(sqliteState.callLog).toHaveLength(5);
+    expect(sqliteState.callLog.at(-1)).toBe("quitApplication");
+    expect(sqliteState.callLog).toHaveLength(4);
     expectSavedWork();
   });
 
@@ -170,19 +158,11 @@ describe("restarting the app for an update", () => {
     await expect(restartForUpdate()).rejects.toThrow(
       "Your open tabs and drafts could not be saved: Local server unavailable"
     );
-    expect(sqliteState.callLog).not.toContain("closeAppForUpdate");
     expect(sqliteState.callLog).not.toContain("quitApplication");
 
     sqliteState.daemonAlive = true;
     await restartForUpdate();
     expect(sqliteState.callLog.at(-1)).toBe("quitApplication");
-    expectSavedWork();
-  });
-
-  it("stays open when the daemon cannot install now", async () => {
-    sqliteState.refusal = "The update cannot start while a chat is running";
-    await expect(restartForUpdate()).rejects.toThrow("while a chat is running");
-    expect(sqliteState.callLog).not.toContain("quitApplication");
     expectSavedWork();
   });
 });

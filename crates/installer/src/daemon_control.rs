@@ -340,7 +340,7 @@ pub fn spawn_detached_daemon(binary: &Path) -> Result<(), String> {
 pub fn ensure_non_worktree_daemon_running<R, B, S>(
     binary: &Path,
     plist_installed: bool,
-    relaunch_registered: R,
+    start_registered: R,
     bootstrap_installed: B,
     spawn_detached: S,
 ) -> Result<(), String>
@@ -349,7 +349,7 @@ where
     B: FnOnce() -> Result<ServiceRelaunch, String>,
     S: FnOnce(&Path) -> Result<(), String>,
 {
-    match relaunch_registered() {
+    match start_registered() {
         Ok(ServiceRelaunch::NotRegistered) if plist_installed => match bootstrap_installed()? {
             ServiceRelaunch::Restarted { .. } => Ok(()),
             ServiceRelaunch::NotRegistered => {
@@ -421,38 +421,8 @@ pub fn verify_vtb_daemon_executable(pid: u32) -> Result<(), InstallerError> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-pub fn send_sigterm_to_pid(pid: u32) -> Result<(), InstallerError> {
-    let output = Command::new("/bin/kill")
-        .args(["-TERM", &pid.to_string()])
-        .output()
-        .map_err(|error| InstallerError::ServiceHealth {
-            reason: format!("Could not signal detached vtb-daemon (PID {pid}): {error}"),
-        })?;
-    if !output.status.success() && process_is_alive(pid) {
-        return Err(InstallerError::ServiceHealth {
-            reason: format!(
-                "Failed to stop detached vtb-daemon (PID {pid}): {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        });
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-pub fn process_is_alive(pid: u32) -> bool {
-    Command::new("/bin/kill")
-        .args(["-0", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
 /// Validate that a detached daemon peer PID belongs to the current user and
-/// is a `vtb-daemon` executable before sending SIGTERM.
+/// is a `vtb-daemon` executable before trusting its answers.
 #[cfg(target_os = "macos")]
 pub fn validate_detached_daemon_peer(pid: u32, uid: u32) -> Result<u32, InstallerError> {
     if pid == std::process::id() {
@@ -509,6 +479,7 @@ pub fn service_state_for_script(script: &Path) -> Result<crate::components::Serv
     })
 }
 
+/// Start the daemon at login and now. A running daemon is left alone.
 pub fn start_daemon_service(
     script: &Path,
     binary: &Path,
@@ -518,13 +489,27 @@ pub fn start_daemon_service(
         worktree_command(script, &directory, "ensure", Some(binary))?;
         return Ok(());
     }
+    launch_installed_service(
+        binary,
+        service_lock,
+        crate::service::start_service_if_stopped,
+    )
+}
+
+/// Run `launch`, and register the service first if that was not done yet.
+fn launch_installed_service(
+    binary: &Path,
+    service_lock: &std::sync::Mutex<()>,
+    launch: fn() -> Result<ServiceRelaunch, InstallerError>,
+) -> Result<(), String> {
     let _guard = service_lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    refuse_during_update()?;
     require_compatible_daemon(binary)?;
-    let relaunch = crate::service::relaunch_service_if_registered()
-        .map_err(|e| format!("Could not restart the daemon service: {e}"))?;
-    if relaunch != ServiceRelaunch::NotRegistered {
+
+    let launched = launch().map_err(|e| format!("Could not start the daemon service: {e}"))?;
+    if launched != ServiceRelaunch::NotRegistered {
         return Ok(());
     }
     crate::service::install_service(binary)
@@ -532,8 +517,32 @@ pub fn start_daemon_service(
         .map_err(|e| format!("Could not set the daemon to start at login: {e}"))
 }
 
-/// Start the daemon unless the installed one already serves clients. Starting
-/// it again would interrupt its chats and steps, and disconnect the app.
+/// An update stops and starts the daemon itself.
+fn refuse_during_update() -> Result<(), String> {
+    if crate::bundle_update::is_being_applied().map_err(|error| error.to_string())? {
+        return Err("An update is being installed, which starts the daemon".to_string());
+    }
+    Ok(())
+}
+
+/// Whether a daemon runs for this installation, ready or not, and started by
+/// the service manager or not.
+pub fn daemon_is_running() -> Result<bool, InstallerError> {
+    use crate::service::{ServiceStatus, service_status_for_installation};
+
+    if let Ok(ServiceStatus::Running { .. }) = service_status_for_installation() {
+        return Ok(true);
+    }
+    crate::host_lock_is_free(&host_lock_path()?).map(|free| !free)
+}
+
+fn host_lock_path() -> Result<PathBuf, InstallerError> {
+    Ok(crate::paths::data_dir()?.join(crate::DAEMON_HOST_LOCK_FILENAME))
+}
+
+/// Start the daemon if none runs. A running one is never stopped or replaced,
+/// however long it takes to answer, because that would interrupt its chats and
+/// steps.
 pub fn ensure_daemon_running(
     script: &Path,
     target_triple: &str,
@@ -546,12 +555,15 @@ pub fn ensure_daemon_running(
     let _guard = service_lock
         .try_lock()
         .map_err(|_| "Daemon replacement in progress")?;
-    require_compatible_daemon(&binary)?;
-    if let Ok(BinaryRelease::Known(installed)) = crate::release::inspect_daemon_binary(&binary)
-        && verify_running_daemon(&installed).is_ok()
-    {
-        return Ok(());
+    if daemon_is_running().map_err(|error| error.to_string())? {
+        return match crate::release::inspect_daemon_binary(&binary) {
+            Ok(BinaryRelease::Known(installed)) => wait_for_running_daemon(&installed)
+                .map_err(|error| format!("The running daemon was left alone: {error}")),
+            Ok(BinaryRelease::Legacy | BinaryRelease::Unrunnable(_)) | Err(_) => Ok(()),
+        };
     }
+    refuse_during_update()?;
+    require_compatible_daemon(&binary)?;
     #[cfg(target_os = "macos")]
     let plist_installed = {
         if crate::macos::service_disabled().map_err(|e| e.to_string())? {
@@ -566,8 +578,8 @@ pub fn ensure_daemon_running(
         &binary,
         plist_installed,
         || {
-            crate::service::relaunch_service_if_registered()
-                .map_err(|e| format!("Could not restart the daemon service: {e}"))
+            crate::service::start_service_if_stopped()
+                .map_err(|e| format!("Could not start the daemon service: {e}"))
         },
         || {
             #[cfg(target_os = "macos")]
@@ -599,6 +611,10 @@ impl StoppedDaemon {
     /// Take the daemon host lock at `lock_path`, waiting for a daemon that is
     /// still exiting.
     pub fn hold(lock_path: &Path) -> Result<Self, InstallerError> {
+        Self::hold_within(lock_path, STOPPED_LOCK_ATTEMPTS)
+    }
+
+    fn hold_within(lock_path: &Path, attempts: usize) -> Result<Self, InstallerError> {
         let failure = |reason: String| InstallerError::ServiceHealth {
             reason: format!(
                 "Could not hold the daemon lock {}: {reason}",
@@ -616,7 +632,7 @@ impl StoppedDaemon {
             .open(lock_path)
             .map_err(|error| failure(error.to_string()))?;
         let mut last = String::new();
-        for attempt in 0..STOPPED_LOCK_ATTEMPTS {
+        for attempt in 0..attempts {
             if attempt > 0 {
                 std::thread::sleep(STOPPED_LOCK_INTERVAL);
             }
@@ -630,6 +646,44 @@ impl StoppedDaemon {
         }
         Err(failure(format!("a daemon still runs ({last})")))
     }
+}
+
+/// Replace managed components with the ones bundled with the running app.
+/// Returns whether they were replaced.
+///
+/// Tools and daemon belong together, so nothing changes while a daemon runs
+/// that would be replaced. Its next start, or an update, changes it.
+pub fn refresh_managed_components(components: &[(&str, &Path)]) -> Result<bool, InstallerError> {
+    let replaces_daemon = components.iter().any(|(name, _)| *name == DAEMON_BINARY);
+    if replaces_daemon && daemon_is_running()? {
+        return Ok(false);
+    }
+
+    let _stopped = replaces_daemon
+        .then(|| StoppedDaemon::hold_within(&host_lock_path()?, 1))
+        .transpose()?;
+    crate::binary::BinaryTransaction::activate(components)?.commit();
+    Ok(true)
+}
+
+/// Install the daemon at `source` and return where it is. Beside a running
+/// daemon, an installed binary stays and only its link is repaired.
+pub fn install_daemon_binary(source: &Path) -> Result<PathBuf, InstallerError> {
+    let staged = crate::data_bin_dir()?.join(DAEMON_BINARY);
+    if staged.exists() && daemon_is_running()? {
+        crate::binary::link_binary(DAEMON_BINARY, &staged)?;
+        return Ok(staged);
+    }
+    crate::install_binary(DAEMON_BINARY, source)
+}
+
+/// Register the service of the daemon at `staged`, and start it unless a daemon
+/// already runs. That one goes on until it ends.
+pub fn install_daemon_service(staged: &Path) -> Result<(), InstallerError> {
+    if daemon_is_running()? {
+        return crate::service::register_service(staged);
+    }
+    crate::install_service(staged).map(drop)
 }
 
 /// Checks that a process serves the given release on its local server, where
@@ -705,11 +759,7 @@ impl ServiceReplacer {
         self.registration.stop()?;
         #[cfg(target_os = "linux")]
         crate::service::stop_service()?;
-        StoppedDaemon::hold(
-            &self
-                .data_dir
-                .join(crate::update_machine::DAEMON_HOST_LOCK_FILENAME),
-        )
+        StoppedDaemon::hold(&self.data_dir.join(crate::DAEMON_HOST_LOCK_FILENAME))
     }
 }
 
@@ -720,25 +770,37 @@ fn probe_release(data_dir: &Path, pid: u32, expected: &DaemonRelease) -> Result<
         .map_err(|error| format!("{}: {error}", socket.display()))
 }
 
-/// Whether the installed daemon that runs now is positively another release
-/// than `expected`, including one from before the readiness probe. A daemon
-/// that is absent, starting, or unreachable is not.
+/// The release of the installed daemon that runs now, if that is not
+/// `expected`. Waits for a daemon that is still starting, and says `None` when
+/// none answers.
 #[cfg(unix)]
-pub fn runs_another_release(expected: &DaemonRelease) -> bool {
-    let (Ok(data_dir), Ok(pid)) = (crate::paths::data_dir(), running_daemon_pid()) else {
-        return false;
-    };
-    let socket = crate::daemon_probe::resolve_socket_path(&data_dir);
-    matches!(
-        crate::daemon_probe::probe_readiness(&socket, pid, expected, READINESS_TIMEOUT),
-        Err(crate::daemon_probe::ProbeError::WrongRelease { .. }
-            | crate::daemon_probe::ProbeError::NoReadiness)
-    )
+pub fn other_running_release(expected: &DaemonRelease) -> Option<String> {
+    use crate::daemon_probe::{ProbeError, probe_readiness, resolve_socket_path};
+
+    let socket = resolve_socket_path(&crate::paths::data_dir().ok()?);
+    for attempt in 0..crate::service::SERVICE_READY_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(crate::service::SERVICE_HEALTH_POLL_INTERVAL);
+        }
+        let Ok(pid) = running_daemon_pid() else {
+            continue;
+        };
+        match probe_readiness(&socket, pid, expected, READINESS_TIMEOUT) {
+            Ok(()) => return None,
+            Err(ProbeError::WrongRelease { actual, .. }) => {
+                return (!actual.is_same_build(expected))
+                    .then(|| format!("{} ({})", actual.version, actual.build));
+            }
+            Err(ProbeError::NoReadiness) => return Some("an older release".to_string()),
+            Err(_) => {}
+        }
+    }
+    None
 }
 
 #[cfg(not(unix))]
-pub fn runs_another_release(_: &DaemonRelease) -> bool {
-    false
+pub fn other_running_release(_: &DaemonRelease) -> Option<String> {
+    None
 }
 
 #[cfg(not(unix))]
@@ -875,7 +937,11 @@ pub fn register_computer(
                 format!("This computer is registered, but its daemon did not restart: {error}")
             })?;
         }
-        _ => {
+        None if replace_existing => {
+            let restart = crate::service::relaunch_service_if_registered;
+            let _ = launch_installed_service(binary, service_lock, restart);
+        }
+        Some(_) | None => {
             let _ = start_daemon_service(script, binary, service_lock);
         }
     }

@@ -12,6 +12,7 @@ const TOOL_PURPOSE: Record<ToolKey, string> = {
 };
 
 function availability(component: ComponentStatus, installing: boolean) {
+  if (component.needs_refresh && component.installed_at_symlink) return "Other version";
   if (component.installed_at_symlink) return "Installed";
   if (component.on_path) return "On PATH";
 

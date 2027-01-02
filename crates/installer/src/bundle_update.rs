@@ -15,8 +15,10 @@
 //! [`apply_pending_update`]. Whether the previous daemon may return is decided
 //! in [`crate::rollback`].
 //!
-//! An app that closed for the update opens again at most once. The journal
-//! remembers that it waits, and forgets it just before the app opens.
+//! An open app keeps running meanwhile, and is restarted last: only once the
+//! update ended and a daemon serves it. That daemon does it with
+//! [`reopen_closed_app`]. The journal remembers that the app has to be opened,
+//! and forgets it just before that, so it opens at most once.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,7 +87,7 @@ impl Installation {
         }
     }
 
-    /// Whether a process runs from inside the app that would be replaced.
+    /// Whether a process runs from inside the app, or did when it was replaced.
     pub fn is_open(&self) -> Result<bool, InstallerError> {
         let Self::Desktop { app } = self else {
             return Ok(false);
@@ -142,17 +144,20 @@ pub struct BundleUpdate {
     app: DaemonRelease,
     /// Why the update did not end with the new release installed and healthy.
     pub failure: Option<String>,
-    /// Whether the app closed for this update and has to be opened again.
+    /// Whether an app that was open while it was replaced still has to close
+    /// and be opened again. It runs the previous release until then.
     #[serde(default)]
     pub reopen_app: bool,
 }
 
+type IsOpen<'a> = dyn Fn(&Installation) -> Result<bool, InstallerError> + 'a;
 type OpenApp<'a> = dyn FnMut(&Path) -> Result<(), InstallerError> + 'a;
 
-/// What an update shows to the user who waits for the app.
+/// The app as the user sees it.
 struct Desktop<'a> {
+    is_open: Box<IsOpen<'a>>,
     open: Box<OpenApp<'a>>,
-    /// Say why the app stays closed.
+    /// Tell the user what the app cannot.
     report: Box<dyn FnMut(&str) + 'a>,
 }
 
@@ -169,60 +174,38 @@ pub fn is_being_applied() -> Result<bool, InstallerError> {
     crate::host_lock_is_free(&lock).map(|free| !free)
 }
 
-/// Note that the app closes now, so the waiting update can be installed, and
-/// has to be opened again after that.
-pub fn expect_app_to_close() -> Result<(), InstallerError> {
-    let mut store = UpdateJournalStore::open(default_update_journal_dir()?)?;
-    store.try_acquire_claim_lock()?;
-    let mut record = store
-        .load()?
-        .filter(|record| record.journal == UpdatePhase::Claimed);
-    let waiting = record.as_mut().and_then(|record| record.bundle.as_mut());
-    let Some(
-        bundle @ BundleUpdate {
-            installation: Installation::Desktop { .. },
-            ..
-        },
-    ) = waiting
-    else {
-        return Err(InstallerError::Update {
-            reason: "No update waits for Vertebrae to close".to_string(),
-        });
-    };
-
-    bundle.reopen_app = true;
-    record.map_or(Ok(()), |record| store.persist(&record))
-}
-
-/// Open the app that closed for an update, unless that happened already. Only
-/// for a daemon that serves the app, while no files are being replaced.
-pub fn reopen_closed_app() -> Result<(), InstallerError> {
+/// Open the app again after an update, once it closed. Returns whether nothing
+/// is left to do. Only for a daemon that serves the app, while no files are
+/// being replaced.
+pub fn reopen_closed_app() -> Result<bool, InstallerError> {
     reopen_closed_app_on(&mut Desktop::of_this_user())
 }
 
-fn reopen_closed_app_on(desktop: &mut Desktop<'_>) -> Result<(), InstallerError> {
+fn reopen_closed_app_on(desktop: &mut Desktop<'_>) -> Result<bool, InstallerError> {
     let mut store = UpdateJournalStore::open(default_update_journal_dir()?)?;
     store.try_acquire_claim_lock()?;
     let Some(mut record) = store.load()? else {
-        return Ok(());
+        return Ok(true);
     };
     refuse_while_replacing(&record)?;
-
-    match record.bundle.as_mut() {
-        Some(bundle) if bundle.reopen_app => {
-            bundle.reopen_app = false;
-            let installation = bundle.installation.clone();
-            store.persist(&record)?;
-            desktop.open(&installation);
-            Ok(())
-        }
-        Some(_) | None => Ok(()),
+    let Some(bundle) = record.bundle.as_mut().filter(|bundle| bundle.reopen_app) else {
+        return Ok(true);
+    };
+    if (desktop.is_open)(&bundle.installation)? {
+        return Ok(false);
     }
+
+    bundle.reopen_app = false;
+    let installation = bundle.installation.clone();
+    store.persist(&record)?;
+    desktop.open(&installation);
+    Ok(true)
 }
 
 impl Desktop<'_> {
     fn of_this_user() -> Self {
         Self {
+            is_open: Box::new(Installation::is_open),
             open: Box::new(|app| run(Command::new("open").arg(app)).map(drop)),
             report: Box::new(show_alert),
         }
@@ -518,45 +501,24 @@ impl<'a> Replacement<'a> {
 
     fn finish(mut self) -> Result<(), InstallerError> {
         let finished = self.replace();
-        // A daemon that was left alone brings the app back itself.
-        let stuck = finished.is_err() && self.record.journal != UpdatePhase::Claimed;
-        if self.bundle.reopen_app && (stuck || self.daemon_serves.is_some()) {
-            self.bring_back_app(&finished);
+        if self.daemon_serves == Some(false) && self.app_is_open() {
+            let reason = match &finished {
+                Ok(()) => self.failure(),
+                Err(error) => error.to_string(),
+            };
+            (self.desktop.report)(&format!(
+                "{reason}. Vertebrae was not restarted. The log is update.log, beside the daemon's logs."
+            ));
         }
         finished
     }
 
-    /// Open the app once a daemon serves it. Otherwise it could only report
-    /// that none does, so say here why it stays closed.
-    fn bring_back_app(&mut self, finished: &Result<(), InstallerError>) {
-        self.bundle.reopen_app = false;
-        self.record.bundle = Some(self.bundle.clone());
-        let failure = match finished.as_ref().err().map(ToString::to_string) {
-            Some(error) => Some(error),
-            None if self.daemon_serves != Some(true) => Some(self.failure()),
-            None => persist_synced(&self.store, &self.record)
-                .err()
-                .map(|error| error.to_string()),
-        };
-
-        match failure {
-            None => self.desktop.open(&self.bundle.installation),
-            Some(reason) => {
-                let _ = self.store.persist(&self.record);
-                (self.desktop.report)(&format!(
-                    "{reason}. Vertebrae stays closed. Its log is update.log, beside the daemon's logs."
-                ));
-            }
-        }
+    /// Opening a closed app does less harm than leaving an old one running.
+    fn app_is_open(&self) -> bool {
+        (self.desktop.is_open)(&self.bundle.installation).unwrap_or(true)
     }
 
     fn replace(&mut self) -> Result<(), InstallerError> {
-        if self.bundle.installation.is_open()? {
-            return Err(InstallerError::Update {
-                reason: "Vertebrae.app is open".to_string(),
-            });
-        }
-
         if self.record.journal == UpdatePhase::Claimed {
             if let Err(error) = self.files.keep_previous() {
                 return self.end(UpdatePhase::Rolled, Some(error.to_string()));
@@ -584,6 +546,9 @@ impl<'a> Replacement<'a> {
 
     fn end(&mut self, phase: UpdatePhase, failure: Option<String>) -> Result<(), InstallerError> {
         self.bundle.failure = failure;
+        // After going back, an open app still is the installed one.
+        self.bundle.reopen_app |=
+            phase != UpdatePhase::Rolled && self.daemon_serves == Some(true) && self.app_is_open();
         self.enter(phase)?;
         self.files.clean_up();
         Ok(())
