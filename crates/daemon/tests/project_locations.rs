@@ -28,6 +28,8 @@ use core::{config_dir, git, project_registry, spawn_core};
 mod delivery_order;
 #[path = "project_locations/repositories.rs"]
 mod repositories;
+#[path = "project_locations/revisions.rs"]
+mod revisions;
 
 const CORES: [&str; 2] = [
     "33333333-3333-3333-3333-333333333333",
@@ -74,6 +76,11 @@ struct State {
     inventories: BTreeMap<String, Inventory>,
     /// The declared repositories; `None` for a Sacrum that knows none.
     declared: Option<Vec<Value>>,
+    /// By project, the commits that tickets need; `None` for a Sacrum that
+    /// does not ask for any.
+    required_revisions: Option<BTreeMap<String, Vec<String>>>,
+    /// By core, each report of readable commits and the connection it came in on.
+    revision_reports: BTreeMap<String, Vec<(usize, Value)>>,
     /// The reason to refuse the next snapshot for.
     refuse_inventory: Option<&'static str>,
     /// Keep back the next answer with the authorized origins until notified.
@@ -300,6 +307,25 @@ impl State {
                 .all(|(_, membership)| membership.connection > connection)
     }
 
+    /// The answer to which commits tickets need.
+    fn needs(&self) -> Value {
+        let Some(required) = &self.required_revisions else {
+            let message = "Cannot query field \"required_revisions\" on type \"Project\".";
+            return json!({ "errors": [{ "message": message }] });
+        };
+        let projects: Vec<_> = self
+            .origins
+            .iter()
+            .map(|(id, origin)| {
+                json!({
+                    "id": id, "origin": origin, "repositories": [],
+                    "required_revisions": required.get(id).cloned().unwrap_or_default(),
+                })
+            })
+            .collect();
+        json!({ "data": { "projects": projects } })
+    }
+
     fn list(&mut self, core: &str) -> Value {
         self.listed.insert(core.into(), self.connections[core].0);
         let listed: Vec<_> = self
@@ -483,6 +509,13 @@ impl State {
             "checkout_report" => self.report(core, payload),
             "inventory_open" => Ok(self.open_inventory(core)),
             "checkout_inventory" => self.take_inventory(core, payload),
+            "heartbeat" if payload.get("revisions").is_some() => {
+                assert_eq!(payload.as_object().unwrap().len(), 1, "{payload}");
+                let report = (self.connections[core].0, payload["revisions"].clone());
+                let reports = self.revision_reports.entry(core.into()).or_default();
+                reports.push(report);
+                Ok(json!({"accepted": true, "revisions_version": 1}))
+            }
             // Evidence comes whenever checks are done, and proves no beat.
             "heartbeat" if payload.get("evidence").is_none() => {
                 self.heartbeats += 1;
@@ -622,7 +655,15 @@ async fn serve_graphql(mut stream: TcpStream, state: watch::Sender<Arc<Mutex<Sta
         let declared = change_state(&state, |state| state.declared.clone().unwrap());
         data = json!({ "projects": [{ "repositories": declared }] });
     }
-    let answer = json!({ "data": data }).to_string();
+    let mut answer = json!({ "data": data });
+    if body["query"]
+        .as_str()
+        .unwrap()
+        .contains("ListRequiredRevisions")
+    {
+        answer = change_state(&state, |state| state.needs());
+    }
+    let answer = answer.to_string();
     let _ = stream
         .write_all(
             format!(

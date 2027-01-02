@@ -251,7 +251,7 @@ the requirements or resources behind a reason:
 | `location_saturated` | Runs as many steps as its limit allows |
 | `resources_unknown` | Has not lately reported the resources asked for |
 | `insufficient_resources` | Has too little left of them |
-| `dependency_inputs_unavailable` | Cannot read what a dependency of the task produced |
+| `dependency_inputs_unavailable` | Cannot read what a dependency of the task produced. See [Hand work from one machine to another](distributed-tickets.md#6-hand-work-from-one-machine-to-another) |
 
 Each of the `blocking_steps` has the `workflow_name`, `step_name`, `provider`,
 `harness` and `model` it needs, and a `problem`:

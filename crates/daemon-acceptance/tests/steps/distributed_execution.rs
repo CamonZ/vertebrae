@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use cucumber::{given, then, when};
 use serde_json::{Value, json};
+use uuid::Uuid;
 use vertebrae_daemon::local_server::{LocalServerRequest, LocalServerResult};
 use vertebrae_daemon::workspace_reads::{
     WorkspaceReadOperation, WorkspaceReadOutcome, WorkspaceReadTarget,
@@ -24,11 +25,12 @@ use super::local_api::{self, ok};
 use super::setup::{create_daemon, create_project_and_daemon};
 use crate::DaemonWorld;
 use crate::support::git_fixture::{ProjectFolder, git};
+use crate::support::sacrum_link::SacrumLink;
 use crate::support::standalone_daemon::StandaloneDaemon;
 
 const READY_LIMIT: Duration = Duration::from_secs(60);
-const RUN_LIMIT: Duration = Duration::from_secs(120);
-const POLL: Duration = Duration::from_millis(200);
+pub(super) const RUN_LIMIT: Duration = Duration::from_secs(120);
+pub(super) const POLL: Duration = Duration::from_millis(200);
 /// Longer than the five seconds between Sacrum's attempts to start waiting
 /// runs, so that a ticket over the limit would have started.
 const WAITING_TICKETS_RETRIED: Duration = Duration::from_secs(7);
@@ -45,33 +47,44 @@ vtb::tasks::update(task.id, #{ worktree: root });
 #{ worktree: root }
 "#;
 
-/// `$1` is the ticket and `$2` the build log. The build ends when the log is
-/// opened, or removed with a failed scenario.
+/// `$1` is the ticket and `$2` the build log. The build fails without the
+/// commits it needs. It ends when the log is opened for all tickets or this
+/// one, or removed with a failed scenario.
 const BUILD: &str = r#"
+echo attempt >> "$2/$1.attempts"
 date +%s%N > "$2/$1.started"
-while [ -d "$2" ] && [ ! -e "$2/open" ]; do sleep 0.05; done
+if [ -e "$2/$1.needs" ]; then
+    for commit in $(cat "$2/$1.needs"); do
+        git show "$commit:result.txt" >> inputs.txt || exit 1
+    done
+fi
+while [ -d "$2" ] && [ ! -e "$2/open" ] && [ ! -e "$2/$1.open" ]; do sleep 0.05; done
 echo "built by $1" > result.txt
 pwd -P > "$2/$1.worktree"
 date +%s%N > "$2/$1.finished"
 "#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Site {
+pub(super) enum Site {
     Desktop,
     Headless,
 }
 
-struct Installation {
-    daemon_id: String,
-    checkout: ProjectFolder,
+pub(super) struct Installation {
+    pub daemon_id: String,
+    pub checkout: ProjectFolder,
     limit: Option<usize>,
 }
 
 pub struct Distributed {
     desktop: Installation,
     headless: Installation,
-    epic: String,
-    tickets: Vec<String>,
+    /// The remote that both checkouts are clones of.
+    pub(super) origin: ProjectFolder,
+    /// What the headless installation reaches Sacrum through, if not directly.
+    pub(super) link: Option<SacrumLink>,
+    pub(super) epic: String,
+    pub(super) tickets: Vec<String>,
 }
 
 /// One finished build, as the ticket itself recorded it.
@@ -82,7 +95,7 @@ struct Build {
 }
 
 impl Distributed {
-    fn at(&self, site: Site) -> &Installation {
+    pub(super) fn at(&self, site: Site) -> &Installation {
         match site {
             Site::Desktop => &self.desktop,
             Site::Headless => &self.headless,
@@ -90,11 +103,11 @@ impl Distributed {
     }
 
     /// The ticket with this number, counted from 1.
-    fn ticket(&self, number: usize) -> String {
+    pub(super) fn ticket(&self, number: usize) -> String {
         self.tickets[number - 1].clone()
     }
 
-    fn numbered(&self, numbers: &str) -> Vec<String> {
+    pub(super) fn numbered(&self, numbers: &str) -> Vec<String> {
         numbers
             .split(',')
             .map(|number| self.ticket(number.trim().parse().expect("a ticket number")))
@@ -103,16 +116,20 @@ impl Distributed {
 }
 
 impl Installation {
-    fn worktree_of(&self, ticket: &str) -> PathBuf {
+    pub(super) fn daemon_uuid(&self) -> Uuid {
+        self.daemon_id.parse().expect("a daemon ID")
+    }
+
+    pub(super) fn worktree_of(&self, ticket: &str) -> PathBuf {
         self.checkout.path().join(".worktrees").join(ticket)
     }
 }
 
-fn distributed(world: &DaemonWorld) -> &Distributed {
+pub(super) fn distributed(world: &DaemonWorld) -> &Distributed {
     world.distributed.as_ref().expect("two installations")
 }
 
-fn home(world: &DaemonWorld, site: Site) -> &StandaloneDaemon {
+pub(super) fn home(world: &DaemonWorld, site: Site) -> &StandaloneDaemon {
     let daemon = match site {
         Site::Desktop => &world.daemon,
         Site::Headless => &world.peer_daemon,
@@ -120,7 +137,7 @@ fn home(world: &DaemonWorld, site: Site) -> &StandaloneDaemon {
     daemon.as_ref().expect("the installation is enrolled")
 }
 
-fn build_log(world: &DaemonWorld) -> PathBuf {
+pub(super) fn build_log(world: &DaemonWorld) -> PathBuf {
     world.capture_dir.join("builds")
 }
 
@@ -133,7 +150,8 @@ async fn clone_of(origin: &ProjectFolder) -> ProjectFolder {
     checkout
 }
 
-async fn two_checkouts() -> (ProjectFolder, ProjectFolder) {
+/// A repository with one commit.
+pub(super) async fn create_origin() -> ProjectFolder {
     let origin = ProjectFolder::create();
     git(origin.path(), &["init", "-q", "-b", "master"]).await;
     git(
@@ -141,13 +159,26 @@ async fn two_checkouts() -> (ProjectFolder, ProjectFolder) {
         &["commit", "-q", "--allow-empty", "-m", "Start"],
     )
     .await;
-    (clone_of(&origin).await, clone_of(&origin).await)
+    origin
 }
 
 /// Start both installations with the project enabled wherever it can be.
-async fn install(world: &mut DaemonWorld, headless_has_location: bool) {
-    let (desktop_checkout, headless_checkout) = two_checkouts().await;
+async fn install(world: &mut DaemonWorld, headless_has_location: bool, link: Option<SacrumLink>) {
+    let origin = create_origin().await;
+    let checkouts = [clone_of(&origin).await, clone_of(&origin).await];
+    install_at(world, origin, checkouts, headless_has_location, link, None).await;
+}
 
+/// `remote` is that of the project's own repository, in checkouts that are
+/// folders around several.
+pub(super) async fn install_at(
+    world: &mut DaemonWorld,
+    origin: ProjectFolder,
+    [desktop_checkout, headless_checkout]: [ProjectFolder; 2],
+    headless_has_location: bool,
+    link: Option<SacrumLink>,
+    remote: Option<&str>,
+) {
     let (desktop_id, desktop_token, project) = create_project_and_daemon(world).await;
     let (headless_id, headless_token) = create_daemon(world).await;
     let desktop_path = desktop_checkout.path().display().to_string();
@@ -164,11 +195,18 @@ async fn install(world: &mut DaemonWorld, headless_has_location: bool) {
         .await;
     world.daemon_has_account_token = false;
     world.daemon_binds_location = headless_has_location;
+    world.daemon_sacrum_url = link.as_ref().map(SacrumLink::url);
     world
         .enroll_peer_daemon(&headless_id, &headless_token, &headless_projects)
         .await;
+    world.daemon_sacrum_url = None;
 
     require_locations(world, &project).await;
+    if let Some(remote) = remote {
+        world
+            .run_vtb_ok(&["location", "origin", &project, remote], "location origin")
+            .await;
+    }
     let mut enabled_at = vec![desktop_id.clone()];
     if headless_has_location {
         enabled_at.push(headless_id.clone());
@@ -181,9 +219,12 @@ async fn install(world: &mut DaemonWorld, headless_has_location: bool) {
     world
         .launch_enrolled_daemon(&DaemonWorld::registration_logs(&desktop_projects))
         .await;
-    world
-        .launch_peer_daemon(&DaemonWorld::registration_logs(&headless_projects))
-        .await;
+    launch_headless(
+        world,
+        link.as_ref().map(SacrumLink::url),
+        &DaemonWorld::registration_logs(&headless_projects),
+    )
+    .await;
     world.wait_for_daemon_online(&desktop_id).await;
     world.wait_for_daemon_online(&headless_id).await;
     wait_until_ready(world, &project, enabled_at.len()).await;
@@ -196,22 +237,31 @@ async fn install(world: &mut DaemonWorld, headless_has_location: bool) {
     world.distributed = Some(Distributed {
         desktop: installation(desktop_id, desktop_checkout),
         headless: installation(headless_id, headless_checkout),
+        origin,
+        link,
         epic: String::new(),
         tickets: Vec::new(),
     });
 }
 
-/// Vertebrae has no command for these project settings yet.
-async fn require_locations(world: &DaemonWorld, project: &str) {
-    let _: Value = world
-        .graphql()
-        .execute(
-            "mutation($id: Uuid4!) { updateProject(id: $id, requireLocations: true, requireCapabilities: true) { id } }",
-            json!({ "id": project }),
-            "updateProject",
-        )
-        .await
-        .expect("require locations and capabilities");
+async fn launch_headless(world: &mut DaemonWorld, sacrum_url: Option<String>, expected: &[String]) {
+    world.daemon_sacrum_url = sacrum_url;
+    world.launch_peer_daemon(expected).await;
+    world.daemon_sacrum_url = None;
+}
+
+async fn require_locations(world: &mut DaemonWorld, project: &str) {
+    let args = [
+        "requirements",
+        "set",
+        project,
+        "--enforce-locations",
+        "on",
+        "--enforce-capabilities",
+        "on",
+        "--save",
+    ];
+    world.run_vtb_ok(&args, "requirements set").await;
 }
 
 async fn wait_until_ready(world: &mut DaemonWorld, project: &str, count: usize) {
@@ -241,12 +291,18 @@ async fn wait_until_ready(world: &mut DaemonWorld, project: &str, count: usize) 
 
 #[given("a desktop and a headless installation of one project")]
 async fn two_installations(world: &mut DaemonWorld) {
-    install(world, true).await;
+    install(world, true, None).await;
+}
+
+#[given("a desktop and a headless installation of one project, whose connection can be cut")]
+async fn two_installations_with_link(world: &mut DaemonWorld) {
+    let link = SacrumLink::open(&world.sacrum_url).await;
+    install(world, true, Some(link)).await;
 }
 
 #[given("a desktop installation and a headless one enrolled without a location")]
 async fn headless_without_location(world: &mut DaemonWorld) {
-    install(world, false).await;
+    install(world, false, None).await;
 }
 
 #[given(expr = "the desktop runs at most {int} steps at once and the headless installation {int}")]
@@ -278,21 +334,37 @@ async fn headless_goes_offline(world: &mut DaemonWorld) {
 
 #[when("the headless installation comes back")]
 async fn headless_comes_back(world: &mut DaemonWorld) {
-    world.launch_peer_daemon(&[]).await;
+    let sacrum_url = distributed(world).link.as_ref().map(SacrumLink::url);
+    launch_headless(world, sacrum_url, &[]).await;
 }
 
 // Tickets
 
-async fn ticket_workflow(world: &mut DaemonWorld) -> String {
+/// Adds the step that builds a ticket where its workflow works.
+pub(super) async fn create_build_step(
+    world: &mut DaemonWorld,
+    workflow: &str,
+    order: i32,
+) -> String {
     let log = build_log(world);
     std::fs::create_dir_all(&log).expect("create the build log");
-    let object = json!({ "type": "object" });
     let build = format!(
         "let build = vtb::cmd::run(\"sh\", [\"-c\", {}, \"build\", task.id, {}], #{{}});\n\
          if build.exit_code != 0 {{ throw build.stderr; }}\n#{{}}",
         json!(BUILD),
         json!(log)
     );
+    let object = json!({ "type": "object" });
+    create_execute_step(world, workflow, "build", order, &build, object).await
+}
+
+/// Adds the first step of a ticket that works in a worktree of its own.
+pub(super) async fn create_ticket_worktree_step(world: &mut DaemonWorld, workflow: &str) -> String {
+    let object = json!({ "type": "object" });
+    create_execute_step(world, workflow, "prepare", 0, PREPARE.trim(), object).await
+}
+
+async fn ticket_workflow(world: &mut DaemonWorld) -> String {
     let review = world
         .mock_response("review")
         .with_stdout_line(r#"{"type":"system","subtype":"init","session_id":"sess-review"}"#)
@@ -301,16 +373,8 @@ async fn ticket_workflow(world: &mut DaemonWorld) -> String {
         .expect("review envelope");
 
     let workflow = create_workflow(world).await;
-    let prepare = create_execute_step(
-        world,
-        &workflow,
-        "prepare",
-        0,
-        PREPARE.trim(),
-        object.clone(),
-    )
-    .await;
-    let build = create_execute_step(world, &workflow, "build", 1, &build, object).await;
+    let prepare = create_ticket_worktree_step(world, &workflow).await;
+    let build = create_build_step(world, &workflow, 1).await;
     let review = json!({ "version": 1, "prompt": review });
     let review = create_step(world, &workflow, "review", "llm_inference", 2, review).await;
     let finish = create_step(world, &workflow, "finish", "finish", 3, Value::Null).await;
@@ -328,7 +392,7 @@ async fn epic_workflow(world: &mut DaemonWorld) -> String {
     workflow
 }
 
-async fn add_task(world: &mut DaemonWorld, args: &[&str]) -> String {
+pub(super) async fn add_task(world: &mut DaemonWorld, args: &[&str]) -> String {
     let created = world.run_vtb_json(&[&["add"], args].concat()).await;
     world.assert_vtb_ok("task add");
     let id = created.expect("task add JSON")["task_id"]
@@ -342,6 +406,12 @@ async fn add_task(world: &mut DaemonWorld, args: &[&str]) -> String {
 #[given(expr = "an epic with {int} tickets that build in their own worktrees")]
 #[given(expr = "an epic with {int} ticket that builds in its own worktree")]
 async fn epic_with_tickets(world: &mut DaemonWorld, count: usize) {
+    let workflow = ticket_workflow(world).await;
+    create_epic(world, count, &workflow).await;
+}
+
+/// An epic that waits for `count` tickets with this workflow.
+pub(super) async fn create_epic(world: &mut DaemonWorld, count: usize, ticket_workflow: &str) {
     let workflow = epic_workflow(world).await;
     let epic = add_task(
         world,
@@ -354,7 +424,6 @@ async fn epic_with_tickets(world: &mut DaemonWorld, count: usize) {
         ],
     )
     .await;
-    let workflow = ticket_workflow(world).await;
 
     let mut tickets = Vec::new();
     for number in 1..=count {
@@ -366,7 +435,7 @@ async fn epic_with_tickets(world: &mut DaemonWorld, count: usize) {
             "--parent",
             &epic,
             "--workflow",
-            &workflow,
+            ticket_workflow,
         ];
         tickets.push(add_task(world, &args).await);
     }
@@ -503,7 +572,7 @@ async fn start_refused(world: &mut DaemonWorld) {
 // Execution
 
 /// Tickets whose build has written `kind` to the build log.
-fn logged(world: &DaemonWorld, kind: &str) -> BTreeSet<String> {
+pub(super) fn logged(world: &DaemonWorld, kind: &str) -> BTreeSet<String> {
     let log = std::fs::read_dir(build_log(world)).expect("read the build log");
     log.filter_map(|entry| {
         let name = entry.expect("build log entry").file_name();
@@ -603,15 +672,8 @@ async fn completed_alone(world: &mut DaemonWorld, completed: usize, waiting: usi
     assert!(executions.is_empty(), "{executions:?}");
 }
 
-/// The run Sacrum recorded, the build and the agent all belong to `site`, and
-/// the other checkout has no trace of the ticket.
-async fn assert_ran_only_at(world: &DaemonWorld, ticket: &str, site: Site) {
-    let here = distributed(world).at(site);
-    let other = match site {
-        Site::Desktop => Site::Headless,
-        Site::Headless => Site::Desktop,
-    };
-
+/// Sacrum recorded one run, which `site` executed, and it was built once.
+pub(super) async fn assert_built_once_at(world: &DaemonWorld, ticket: &str, site: Site) {
     let runs = world
         .graphql()
         .task_runs(crate::id(ticket))
@@ -627,9 +689,25 @@ async fn assert_ran_only_at(world: &DaemonWorld, ticket: &str, site: Site) {
         .await
         .expect("read the run")
         .task_run;
-    assert_eq!(run.actual_daemon_id, here.daemon_id.parse().ok());
+    let daemon_id = distributed(world).at(site).daemon_uuid();
+    assert_eq!(run.actual_daemon_id, Some(daemon_id));
     let location = home(world, site).installation_id();
     assert_eq!(run.actual_location_id, Some(location));
+
+    let attempts = build_log(world).join(format!("{ticket}.attempts"));
+    let attempts = std::fs::read_to_string(attempts).expect("read the build's attempts");
+    assert_eq!(attempts.lines().count(), 1, "ticket {ticket} was repeated");
+}
+
+/// The run Sacrum recorded, the build and the agent all belong to `site`, and
+/// the other checkout has no trace of the ticket.
+async fn assert_ran_only_at(world: &DaemonWorld, ticket: &str, site: Site) {
+    assert_built_once_at(world, ticket, site).await;
+    let here = distributed(world).at(site);
+    let other = match site {
+        Site::Desktop => Site::Headless,
+        Site::Headless => Site::Desktop,
+    };
 
     let worktree = here.worktree_of(ticket);
     assert_eq!(builds(world)[ticket].worktree, worktree);

@@ -14,6 +14,7 @@ use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
 use super::evidence;
 use super::freshness::{self, CheckoutFreshness};
+use super::revisions;
 use super::{ConnectionPhase, DaemonEvent, DaemonMessage, DaemonState};
 use crate::actors::project_supervisor::{ProjectConfig, ProjectMessage, ProjectSupervisor};
 use crate::checkouts::{
@@ -234,6 +235,7 @@ pub(super) fn handle_reply(
         match parse_memberships(response) {
             Ok(memberships) => {
                 evidence::check(&memberships, myself, state);
+                revisions::search(myself, state);
                 observe_checkouts(memberships, myself, state);
             }
             Err(error) => tracing::warn!(%error, "Project memberships not understood"),

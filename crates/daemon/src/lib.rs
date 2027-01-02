@@ -25,6 +25,7 @@ pub mod renewal;
 mod repositories;
 pub mod resources;
 pub mod reviews;
+mod revisions;
 mod script_host;
 pub mod script_worker;
 pub mod session_log_event_sink;

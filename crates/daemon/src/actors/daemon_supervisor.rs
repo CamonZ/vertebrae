@@ -36,6 +36,7 @@ use crate::renewal::{
 };
 use crate::resources::ResourceMonitor;
 use crate::reviews::ReviewService;
+use crate::revisions::ReadableRevisions;
 use crate::script_worker::ScriptWorker;
 use crate::telemetry::{CapabilityReport, DaemonReport, HEARTBEAT_INTERVAL};
 use crate::workspace_reads::{WORKSPACE_READ_VERSION, WorkspaceReadAnswer, WorkspaceReader};
@@ -46,6 +47,7 @@ mod evidence;
 mod freshness;
 mod projects;
 mod reads;
+mod revisions;
 
 use discovery::CheckoutDiscovery;
 use evidence::CapabilityEvidence;
@@ -55,6 +57,7 @@ use projects::{
     reconcile_projects, report_checkout, sync_projects,
 };
 use reads::{PendingReads, begin_read, cancel_read, confirm_read, finish_read};
+use revisions::RevisionSearch;
 
 const PROJECT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -400,6 +403,8 @@ pub enum DaemonMessage {
     },
     /// The tools and services were checked again.
     PublishEvidence,
+    /// The checkouts were searched for the commits that tickets need.
+    RevisionsFound(ReadableRevisions),
     ConnectionLost,
     Reconnected(Box<PhoenixSocket>),
     ReconnectFailed(String),
@@ -493,6 +498,7 @@ pub struct DaemonState {
     discovery: CheckoutDiscovery,
     freshness: FreshnessObservations,
     evidence: CapabilityEvidence,
+    revisions: RevisionSearch,
     reads: PendingReads,
     reader_handle: Option<tokio::task::JoinHandle<()>>,
     reconnect_handle: Option<tokio::task::JoinHandle<()>>,
@@ -564,6 +570,7 @@ impl Actor for DaemonSupervisor {
             checkouts: CheckoutObservations::default(),
             discovery: CheckoutDiscovery::default(),
             evidence: CapabilityEvidence::default(),
+            revisions: RevisionSearch::default(),
             reads: PendingReads::default(),
             reader_handle: Some(reader_handle),
             reconnect_handle: None,
@@ -612,6 +619,7 @@ impl Actor for DaemonSupervisor {
                 None
             }
             DaemonMessage::PublishEvidence => evidence::publish(state).await,
+            DaemonMessage::RevisionsFound(found) => revisions::publish(&found, state).await,
             DaemonMessage::WorkspaceRead { id, answer } => finish_read(id, &answer, state).await,
             DaemonMessage::Reconnected(new_socket) => {
                 self.handle_reconnected(*new_socket, &myself, state).await?;
@@ -747,6 +755,7 @@ fn map_simple_daemon_event(msg: DaemonMessage, state: &mut DaemonState) -> Optio
         | DaemonMessage::CheckoutsDiscovered(_)
         | DaemonMessage::FreshnessObserved { .. }
         | DaemonMessage::PublishEvidence
+        | DaemonMessage::RevisionsFound(_)
         | DaemonMessage::WorkspaceRead { .. }
         | DaemonMessage::ChannelMessage(_)
         | DaemonMessage::Reconnected(_)
