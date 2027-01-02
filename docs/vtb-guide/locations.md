@@ -79,7 +79,8 @@ the project at every location, also where you never enabled it.
 
 The last three lines are missing for a location where there is nothing to say. By
 default a project does not require an available checkout: Sacrum picks any connected
-location, even one where you disabled the project.
+location, even one where you disabled the project. To change that, see
+[Requiring something of a machine](#requiring-something-of-a-machine).
 
 With `--json` the result has `requires_checkout` and `locations`. The `checkout` of
 each is null or has Sacrum's `discovery` (`unknown`, `present`, `absent`), `policy`
@@ -105,8 +106,8 @@ An origin is sent and kept as `host[:port]/path`, without credentials. See
 checkout does not enable the project, and one you disabled stays disabled.
 
 Disabling never deletes files, and enabling never creates a checkout. Projects
-that do not require locations in Sacrum can still run at one where they are
-disabled. A Sacrum without project locations is reported as such.
+that [enforce nothing](#requiring-something-of-a-machine) can still run at a
+location where they are disabled. A Sacrum without project locations is reported as such.
 
 ### In the GUI
 
@@ -168,8 +169,9 @@ can take the place first.
 `--require` replaces every requirement of the task. The forms are `os:<name>`,
 `tool:<name>`, `provider:<name>`, `harness:<name>`, or just the name. The
 provider of the current workflow step always counts as one. Sacrum only checks
-requirements in a project that has `require_capabilities` turned on, which
-Vertebrae cannot do yet; elsewhere `requires` says that they are not enforced.
+requirements in a project that
+[enforces capabilities](#requiring-something-of-a-machine); elsewhere `requires`
+says that they are not enforced.
 
 ### Seeing a task's work
 
@@ -203,6 +205,7 @@ the requirements or resources behind a reason:
 | `checkout_not_ready` | No available checkout; `checkout` has the details |
 | `location_draining` | Takes no new work |
 | `missing_capability` | Does not meet a requirement |
+| `placement_policy_unmet` | Does not meet the [requirements](#requiring-something-of-a-machine) of the project or the ticket |
 | `location_degraded` | Reports that something it offers is not working |
 | `location_saturated` | Runs as many steps as its limit allows |
 | `resources_unknown` | Has not lately reported the resources asked for |
@@ -216,3 +219,66 @@ After a change, `results` has the `outcome` of each task: `saved`, `refused`
 
 In the GUI, the location under a task's properties opens the same choices for
 the task, its open children and any task you add.
+
+## Requiring something of a machine
+
+`vtb requirements` shows and changes what a project needs from a machine, and what
+Sacrum enforces of it. `show` and a `set` without `--save` change nothing.
+
+```bash
+# What is required, and which machines meet it by their last reports
+vtb requirements show vertebrae
+
+# Declare a repository of the project, so that it can be required
+vtb requirements repository declare vertebrae trade_gateway git@example.com:team/trade_gateway.git
+
+# See what a change would mean, then run it again with --save
+vtb requirements set vertebrae --enforce-capabilities on \
+  --repository trade_gateway \
+  --require "tool:rust >=1.85 <2" --require "service:docker or service:podman" \
+  --resource memory_mib:8192
+
+# What one ticket needs beyond its project
+vtb requirements set --ticket VTB-3 --require os:macos --save
+```
+
+`--repository`, `--require` and `--resource` each replace everything of their kind
+and leave the others as they are; `--no-repositories`, `--no-requirements` and
+`--no-resources` clear one kind. Every requirement must be met, each by any one of
+its alternatives. Only tools and services have versions: `>=` includes the version
+and `<` does not.
+
+### Enabling a location is not enforcing it
+
+`vtb location enable` is only permission. What keeps work away from other machines
+is what the project enforces:
+
+| `--enforce-locations` | `--enforce-capabilities` | Where work may start |
+|---|---|---|
+| off | off | At any connected machine, even where the project is disabled or has no checkout |
+| on | off | Only at enabled locations with a usable checkout; requirements are ignored |
+| off or on | on | The same, and only on machines that meet every requirement |
+
+### The preview
+
+Each machine is compared with the change by what it last reported. Something that it
+did not report, or not lately, counts as missing, as it does for Sacrum, and is named
+in a warning apart from what it reported not to have. Limits and free resources are
+only known to Sacrum, which decides again when a ticket starts. `show --ticket` adds
+Sacrum's own decision for what is saved now. There is none for a project, as Sacrum
+only decides about tickets.
+
+Saving moves no work: a run that has started stays where it is. Requirements of a
+ticket that is running cannot be changed. If the requirements of a project are saved
+but what it enforces is not, the command says so and exits with 1; running it again
+sends only what is left.
+
+With `--json`, `show` returns `saved`, `repositories`, `preview` and, for a ticket,
+`decisions`. `set` returns `saved` (whether anything was), `enforcement_error`,
+`draft` and `preview`. A `preview` has what is `added` and `removed`, the `warnings`,
+and for each of the `machines` whether it is `eligible`, its `obstacles`, and what is
+`unmet` or `unreported`.
+
+In the GUI, **Edit requirements…** in a project's details and **Machine
+requirements…** under a ticket's properties open the same choices. Both show the
+comparison before **Save**.

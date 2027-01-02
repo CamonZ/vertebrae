@@ -25,6 +25,8 @@ pub const PROJECT_PLACEMENT: &str = r#"
     query ProjectPlacement($id: Uuid4!) {
         project(id: $id) {
             id
+            require_locations
+            require_capabilities
             repositories { ...ProjectRepositoryFields }
             placement_policy { ...PlacementPolicyFields }
         }
@@ -46,6 +48,19 @@ pub const SET_PROJECT_PLACEMENT_POLICY: &str = r#"
     mutation SetProjectPlacementPolicy($id: Uuid4!, $policy: PlacementPolicyInput) {
         set_project_placement_policy(project_id: $id, policy: $policy) {
             placement_policy { ...PlacementPolicyFields }
+        }
+    }
+"#;
+
+pub const SET_PROJECT_ENFORCEMENT: &str = r#"
+    mutation SetProjectEnforcement($id: Uuid4!, $locations: Boolean!, $capabilities: Boolean!) {
+        update_project(
+            id: $id,
+            require_locations: $locations,
+            require_capabilities: $capabilities
+        ) {
+            require_locations
+            require_capabilities
         }
     }
 "#;
@@ -93,6 +108,30 @@ pub const UPDATE_PROJECT_REPOSITORY: &str = r#"
 pub const DELETE_PROJECT_REPOSITORY: &str = r#"
     mutation DeleteProjectRepository($id: Uuid4!) {
         delete_project_repository(id: $id) { id }
+    }
+"#;
+
+/// What a policy is compared with, next to PLACEMENT_HOSTS, and the policy that
+/// a project has now.
+///
+/// NOTE: Prepend PLACEMENT_POLICY_FIELDS and PROJECT_REPOSITORY_FIELDS when sending.
+pub const REQUIREMENTS_FIELDS: &str = r#"
+    fragment RequirementsFields on Project {
+        id
+        require_locations
+        require_capabilities
+        repositories { ...ProjectRepositoryFields }
+        placement_policy { ...PlacementPolicyFields }
+    }
+"#;
+
+pub const HOST_EVIDENCE: &str = r#"
+    daemons {
+        capability_evidence {
+            reported_at
+            expires_at
+            entries { kind name status version project_id }
+        }
     }
 "#;
 

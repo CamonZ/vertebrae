@@ -941,6 +941,14 @@ async fn dispatch_inner(
             sacrum::set_task_placement_additions(state, &connection_id, task_id, additions.as_ref())
                 .await
         }
+        LocalServerRequest::PreviewRequirements {
+            connection_id,
+            draft,
+        } => sacrum::preview_requirements(state, &connection_id, &draft).await,
+        LocalServerRequest::SaveRequirements {
+            connection_id,
+            draft,
+        } => sacrum::save_requirements(state, &connection_id, &draft).await,
         LocalServerRequest::ChangeProjectRepository {
             connection_id,
             change,

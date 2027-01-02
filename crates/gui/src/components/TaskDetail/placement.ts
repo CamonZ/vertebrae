@@ -16,7 +16,7 @@ const RESOURCE_NAMES: Record<string, string> = {
   disk_mib: "disk space",
 };
 
-const resourceNames = (resources: readonly string[]) =>
+export const resourceNames = (resources: readonly string[]) =>
   resources.map((name) => RESOURCE_NAMES[name] ?? name.replace(/^accelerator:/, "")).join(" and ");
 
 const PLAIN_OBSTACLES = {
@@ -32,6 +32,7 @@ const PLAIN_OBSTACLES = {
 
 export function explainObstacle(obstacle: Obstacle): string {
   if ("requirement" in obstacle) return `does not have ${obstacle.requirement}`;
+  if ("unmet" in obstacle) return `does not meet ${obstacle.unmet.join(", ")}`;
   if ("reason" in obstacle) return obstacle.reason.replace(/_/g, " ");
   if (obstacle.kind === "resources_unknown") {
     return `has not reported its free ${resourceNames(obstacle.resources)} lately`;

@@ -46,10 +46,10 @@ pub use daemon_service::{
 };
 pub use error::{SacrumClientError, SacrumClientResult};
 pub use placement_policy::{
-    CapabilityEvidence, CapabilityKind, DaemonEvidence, DeclaredRepository, EvidenceStatus,
-    ObservedCapability, PlacementAlternative, PlacementPolicy, PlacementRequirement,
-    ProjectPlacement, ProjectRepository, RepositoryChange, RepositoryObservation, ResourceQuantity,
-    TaskPlacementPolicy,
+    CapabilityEvidence, CapabilityKind, DaemonEvidence, DeclaredRepository, Enforcement,
+    EvidenceStatus, ObservedCapability, PlacementAlternative, PlacementPolicy,
+    PlacementRequirement, ProjectPlacement, ProjectRepository, RepositoryChange,
+    RepositoryObservation, ResourceQuantity, TaskPlacementPolicy,
 };
 pub use project::{
     CreateProjectRequest, ProjectListResponse, ProjectOrigin, ProjectResponse, UpdateProjectRequest,
@@ -62,9 +62,10 @@ pub use project_locations::{
 };
 pub use resources::{PlacementRequest, ResourceAmounts, ResourceLimits};
 pub use task_placement::{
-    ExcludedLocation, LocationCandidate, Obstacle, PlacementChange, PlacementDecision,
-    PlacementExplanation, PlacementOutcome, PlacementReason, PlacementRefusal, PlacementResult,
-    RequestedPlacement, ResolvedPlacement, TaskPlacement,
+    ExcludedLocation, LocationCandidate, MachinePreview, Obstacle, PlacementChange,
+    PlacementDecision, PlacementExplanation, PlacementOutcome, PlacementReason, PlacementRefusal,
+    PlacementResult, PreviewWarning, RequestedPlacement, RequirementsDraft, RequirementsPreview,
+    RequirementsSaved, ResolvedPlacement, TaskPlacement,
 };
 pub use task_service::{AssignedTask, TaskCheckout, TaskWorkspace};
 pub use workflow_service::{

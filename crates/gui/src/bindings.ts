@@ -1567,6 +1567,16 @@ async getTaskPlacementPolicy(connectionId: string, taskId: string) : Promise<Res
 async setTaskPlacementAdditions(connectionId: string, taskId: string, additions: PlacementPolicy | null) : Promise<Result<TaskPlacementPolicySnapshot, DaemonCommandError>> {
     return await localServerRpcResult("set_task_placement_additions", { connection_id: connectionId, task_id: taskId, additions }) as Promise<Result<TaskPlacementPolicySnapshot, DaemonCommandError>>;
 },
+/**
+ * What saving a draft would change, and which machines fit it. Saves
+ * nothing.
+ */
+async previewRequirements(connectionId: string, draft: RequirementsDraft) : Promise<Result<RequirementsPreviewSnapshot, DaemonCommandError>> {
+    return await localServerRpcResult("preview_requirements", { connection_id: connectionId, draft }) as Promise<Result<RequirementsPreviewSnapshot, DaemonCommandError>>;
+},
+async saveRequirements(connectionId: string, draft: RequirementsDraft) : Promise<Result<RequirementsMutationResult, DaemonCommandError>> {
+    return await localServerRpcResult("save_requirements", { connection_id: connectionId, draft }) as Promise<Result<RequirementsMutationResult, DaemonCommandError>>;
+},
 async changeProjectRepository(connectionId: string, change: RepositoryChange) : Promise<Result<ProjectRepositoryMutationResult, DaemonCommandError>> {
     return await localServerRpcResult("change_project_repository", { connection_id: connectionId, change }) as Promise<Result<ProjectRepositoryMutationResult, DaemonCommandError>>;
 },
@@ -2503,7 +2513,7 @@ export type RequestedPlacement = { kind: "automatic" } | { kind: "pinned"; locat
 /**
  * Why a task cannot start at a location now.
  */
-export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "project_undecided" } | { kind: "checkout_missing" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "degraded" } | { kind: "saturated" } | { kind: "resources_unknown"; resources: string[] } | { kind: "insufficient_resources"; resources: string[] } | { kind: "other"; reason: string }
+export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "project_undecided" } | { kind: "checkout_missing" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "requirements_unmet"; unmet: string[] } | { kind: "degraded" } | { kind: "saturated" } | { kind: "resources_unknown"; resources: string[] } | { kind: "insufficient_resources"; resources: string[] } | { kind: "other"; reason: string }
 /**
  * `location_id` is null for a daemon without a location, which no task can be
  * pinned to. `considered` is false when a pin, a workspace or the project rules
@@ -2591,7 +2601,21 @@ export type PlacementPolicy = {
  * Declared repositories that must be checked out.
  */
 repository_ids: string[]; requirements: PlacementRequirement[]; resources: ResourceQuantity[] }
-export type ProjectPlacement = { project_id: string; repositories: ProjectRepository[];
+/**
+ * What Sacrum insists on before it sends a project's work to a machine. With
+ * neither, any connected machine will do. Allowing a location is only
+ * permission, and has no effect until one of these is on.
+ */
+export type Enforcement = {
+/**
+ * The location must be allowed and have a usable checkout.
+ */
+locations: boolean;
+/**
+ * The same, and the machine must meet all requirements too.
+ */
+capabilities: boolean }
+export type ProjectPlacement = { project_id: string; enforcement: Enforcement; repositories: ProjectRepository[];
 /**
  * What every ticket of the project needs.
  */
@@ -2605,6 +2629,80 @@ additions: PlacementPolicy | null;
  * Both together, as Sacrum combines them.
  */
 effective: PlacementPolicy | null }
+/**
+ * Requirements as they would be saved. They replace what was there, and an
+ * empty policy clears it.
+ */
+export type RequirementsDraft = { kind: "project"; project_id: string; enforcement: Enforcement; policy: PlacementPolicy } |
+/**
+ * What one ticket needs beyond its project.
+ */
+{ kind: "task"; task_id: string; additions: PlacementPolicy }
+/**
+ * One machine against a draft.
+ */
+export type MachinePreview = { daemon_id: string; name: string; last_reported_at: string | null;
+/**
+ * Whether work could start here, apart from slots and resources.
+ */
+eligible: boolean;
+/**
+ * False when the ticket is pinned or already assigned to another machine.
+ */
+considered: boolean;
+/**
+ * What stands in the way besides the requirements.
+ */
+obstacles: Obstacle[];
+/**
+ * Requirements that the machine reported not to meet.
+ */
+unmet: string[];
+/**
+ * Requirements about which it has no current report. Sacrum counts them
+ * as unmet.
+ */
+unreported: string[] }
+export type PreviewWarning =
+/**
+ * There are requirements, but Sacrum ignores them.
+ */
+{ kind: "not_enforced" } |
+/**
+ * Work would wait, as no machine is eligible.
+ */
+{ kind: "no_eligible_machine" } |
+/**
+ * These connected machines have not reported everything that is required.
+ */
+{ kind: "partial_reports"; machines: string[] } |
+/**
+ * Only Sacrum can compare these, when a ticket is placed.
+ */
+{ kind: "resources_not_compared"; resources: string[] }
+export type RequirementsPreview = {
+/**
+ * What Sacrum enforces now.
+ */
+enforcement_before: Enforcement;
+/**
+ * What it would enforce.
+ */
+enforcement: Enforcement;
+/**
+ * Requirements that the draft has and the saved ones do not.
+ */
+added: string[]; removed: string[];
+/**
+ * For a ticket, what it also needs because its project does.
+ */
+inherited: string[]; machines: MachinePreview[]; warnings: PreviewWarning[] }
+export type RequirementsSaved = {
+/**
+ * Why the project's enforcement stayed as it was, although its
+ * requirements are saved.
+ */
+enforcement_error: string | null }
 export type RepositoryChange = { kind: "declare"; project_id: string; name: string; origin: string } |
 /**
  * Whatever is None stays as it is. A new origin discards what machines
@@ -2661,6 +2759,14 @@ export type ProjectPolicyMutationResult = { connection_id: string; policy: Place
  * and `set_task_placement_additions`.
  */
 export type TaskPlacementPolicySnapshot = { connection_id: string; policy: TaskPlacementPolicy }
+/**
+ * What a draft would mean, as returned by `preview_requirements`.
+ */
+export type RequirementsPreviewSnapshot = { connection_id: string; preview: RequirementsPreview }
+/**
+ * Confirms a `save_requirements`; read again for the resulting state.
+ */
+export type RequirementsMutationResult = { connection_id: string; saved: RequirementsSaved }
 /**
  * The repository after a `change_project_repository`. Null once removed.
  */

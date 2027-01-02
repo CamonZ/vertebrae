@@ -23,6 +23,7 @@ pub mod place;
 pub mod ready;
 pub mod r#ref;
 pub mod refs;
+pub mod requirements;
 pub mod run_workflow;
 pub mod section;
 pub mod sections;
@@ -57,6 +58,7 @@ pub use place::PlaceCommand;
 pub use ready::ReadyCommand;
 pub use r#ref::RefCommand;
 pub use refs::RefsCommand;
+pub use requirements::RequirementsCommand;
 pub use run_workflow::RunWorkflowCommand;
 pub use section::SectionCommand;
 pub use sections::SectionsCommand;
@@ -249,6 +251,9 @@ pub enum Command {
     Ref(RefCommand),
     /// List all code references for a task
     Refs(RefsCommand),
+    /// Edit what a project's or a ticket's work needs from a machine
+    #[command(subcommand)]
+    Requirements(RequirementsCommand),
     /// Start a TaskRun for a task's assigned workflow
     #[command(name = "start-taskrun")]
     RunWorkflow(RunWorkflowCommand),
@@ -615,6 +620,7 @@ impl Command {
             | Command::List(_)
             | Command::Path(_)
             | Command::Place(_)
+            | Command::Requirements(_)
             | Command::Ready(_)
             | Command::Step(_)
             | Command::Undepend(_)
@@ -643,6 +649,7 @@ impl Command {
                 resolve_pair_ids(&mut cmd.id, &mut cmd.blocker_id, services).await
             }
             Command::Place(cmd) => cmd.resolve_ids(services).await,
+            Command::Requirements(cmd) => cmd.resolve_ids(services).await,
             Command::Update(cmd) => resolve_update_ids(cmd, services).await,
             Command::Step(cmd) => resolve_step_command_ids(cmd, services).await,
             Command::Workflow(cmd) => resolve_workflow_command_ids(cmd, services).await,
@@ -677,6 +684,7 @@ impl Command {
         match self {
             Command::List(cmd) => execute_list_text(cmd, services).await,
             Command::Place(cmd) => cmd.execute(services).await,
+            Command::Requirements(cmd) => cmd.execute(services).await,
             Command::Upgrade(cmd) => cmd.execute().await,
             Command::Workflow(workflow::WorkflowCommand::Export(cmd)) => {
                 match cmd.execute(services).await? {
@@ -730,6 +738,7 @@ impl Command {
                 }
             }
             Command::Place(cmd) => cmd.execute_json(services).await,
+            Command::Requirements(cmd) => cmd.execute_json(services).await,
             Command::Upgrade(cmd) => cmd.execute_json().await,
             Command::Step(cmd) => Ok(CommandResult::Json(execute_step_json(cmd, services).await?)),
             Command::Workflow(cmd) => Ok(CommandResult::Json(
@@ -971,6 +980,7 @@ async fn execute_task_crud(
         Command::Update(c) => format!("Updated task: {}", c.execute(services).await?),
         Command::Artifact(_)
         | Command::Place(_)
+        | Command::Requirements(_)
         | Command::CheckItem(_)
         | Command::CriterionRef(_)
         | Command::Checkout(_)
@@ -1012,6 +1022,7 @@ async fn execute_task_meta(
         Command::Unsection(c) => c.execute(services).await?.to_string(),
         Command::Add(_)
         | Command::Place(_)
+        | Command::Requirements(_)
         | Command::Archive(_)
         | Command::Artifact(_)
         | Command::Blockers(_)
@@ -1080,6 +1091,7 @@ async fn execute_orchestration_command(
         | Command::Unref(_)
         | Command::Unsection(_)
         | Command::Place(_)
+        | Command::Requirements(_)
         | Command::Upgrade(_)
         | Command::Update(_) => unreachable!("dispatched by execute"),
     };
@@ -1131,6 +1143,7 @@ async fn execute_task_crud_json(
         )),
         Command::Artifact(_)
         | Command::Place(_)
+        | Command::Requirements(_)
         | Command::CheckItem(_)
         | Command::CriterionRef(_)
         | Command::Checkout(_)
@@ -1184,6 +1197,7 @@ async fn execute_task_meta_json(
         Command::Unsection(c) => json_value(c.execute(services).await?),
         Command::Add(_)
         | Command::Place(_)
+        | Command::Requirements(_)
         | Command::Archive(_)
         | Command::Artifact(_)
         | Command::Blockers(_)
@@ -1232,6 +1246,7 @@ async fn execute_orchestration_json(
         Command::TransitionTo(c) => json_value(c.execute(services).await?),
         Command::Add(_)
         | Command::Place(_)
+        | Command::Requirements(_)
         | Command::Upgrade(_)
         | Command::Archive(_)
         | Command::Blockers(_)

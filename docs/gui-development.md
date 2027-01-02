@@ -1717,6 +1717,13 @@ age of the reports they rest on. It opens `AssignLocationsDialog`, which changes
 any number of tasks at once. `usePlaceTasks` succeeds with one outcome per task:
 saved tasks are deselected, and the others stay selected with their reason.
 
+What a project or ticket requires of a machine is edited in `RequirementsDialog`,
+opened from `ProjectPanel` and `TaskPlacementControl`. It edits a `RequirementsDraft`
+and always shows `useRequirementsPreview` of it before **Save** is offered. The daemon
+compares the draft with what is saved and with the machines' reports, in
+`crates/sacrum-client/src/task_placement/preview.rs`, which `vtb requirements` uses
+too. The GUI only words the result. A failed save keeps the draft.
+
 ### Activity notifications
 
 The Activity panel (`NotificationsPanel`) shows two kinds of notification from

@@ -4,6 +4,7 @@ import { useTaskPlacements } from "../../hooks/useTaskPlacements";
 import { useNow } from "../../hooks/useWorktreePr";
 import { TaskWorkLink } from "../Daemons/TaskWorkLink";
 import { Button } from "../atoms/Button";
+import { RequirementsDialog } from "../Requirements/RequirementsDialog";
 import { AssignLocationsDialog } from "./AssignLocationsDialog";
 import { eligibilityOf, reportAges, requestedLabel, resolvedLabel, resolvedLocationId } from "./placement";
 import { chipClassName } from "./taskProperties";
@@ -23,6 +24,49 @@ function placementLabel(placement: TaskPlacement): string {
   const wanted = placement.requested.kind === "automatic" ? "Automatic location" : `Only ${requested}`;
   const resolved = resolvedLabel(placement);
   return resolved ? `${wanted}, assigned to ${resolved}` : wanted;
+}
+
+interface TaskRequirementsProps {
+  task: Task;
+  projectId: string;
+  placement: TaskPlacement;
+}
+
+/** What the ticket needs beyond its project. */
+function TaskRequirements({ task, projectId, placement }: TaskRequirementsProps) {
+  const [editing, setEditing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        className={chipClassName(true)}
+        title="Edit what this ticket needs from a machine"
+        aria-haspopup="dialog"
+        onClick={() => { setEditing(true); }}
+      >
+        Machine requirements…
+      </button>
+
+      {editing && (
+        <RequirementsDialog
+          projectId={projectId}
+          ticket={{
+            id: task.id,
+            name: task.key ?? "this ticket",
+            running: placement.has_active_run,
+            decision: eligibilityOf(placement).text,
+          }}
+          onClose={() => {
+            setEditing(false);
+            trigger.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 const AGE_REFRESH_MS = 15_000;
@@ -80,6 +124,7 @@ export function TaskPlacementControl({ task, subtasks, allTasks }: TaskPlacement
         >
           <ChipFace icon={<LocationIcon />} chip={{ text: label }} />
         </button>
+        {task.project_id && <TaskRequirements task={task} projectId={task.project_id} placement={placement} />}
         <TaskWorkLink locationId={resolvedLocationId(placement)} projectId={task.project_id} taskId={task.id} />
       </div>
 

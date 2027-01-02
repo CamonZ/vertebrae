@@ -20,6 +20,8 @@ pub enum PlacementReason {
     LocationOffline,
     LocationDraining,
     MissingCapability,
+    /// The location does not meet the project's or the ticket's policy.
+    PlacementPolicyUnmet,
     LocationDegraded,
     /// The location runs as many steps as it may.
     LocationSaturated,

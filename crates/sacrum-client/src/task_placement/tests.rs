@@ -696,6 +696,13 @@ async fn each_reason_of_sacrum_is_told_with_what_it_is_about() {
             }],
         ),
         (
+            "placement_policy_unmet",
+            vec!["service:docker (unavailable)"],
+            vec![Obstacle::RequirementsUnmet {
+                unmet: vec!["service:docker (unavailable)".into()],
+            }],
+        ),
+        (
             "a_reason_of_tomorrow",
             vec![],
             vec![Obstacle::Other {

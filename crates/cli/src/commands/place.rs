@@ -244,7 +244,7 @@ fn describe_placement(text: &mut String, explanation: &PlacementExplanation) {
     }
 }
 
-fn describe_decisions(text: &mut String, decisions: &[PlacementDecision]) {
+pub(super) fn describe_decisions(text: &mut String, decisions: &[PlacementDecision]) {
     let name_of = |decision: &PlacementDecision| {
         decision
             .name
@@ -290,6 +290,7 @@ fn explain_reason(reason: &PlacementReason, decision: &PlacementDecision) -> Str
             "has not reported what it offers".into()
         }
         PlacementReason::MissingCapability => format!("does not have {unmet}"),
+        PlacementReason::PlacementPolicyUnmet => format!("does not meet {unmet}"),
         PlacementReason::LocationDegraded => {
             "reports that something it offers is not working".into()
         }
