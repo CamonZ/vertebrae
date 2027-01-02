@@ -1,0 +1,48 @@
+{
+  "create": [
+    "Unknown type \"ProjectRepository\".",
+    "Cannot query field \"create_project_repository\" on type \"RootMutationType\". Did you mean \"createArtifact\", \"createCodeRef\", \"createProject\", \"createSection\", or \"createSessionLog\"?",
+    "Unknown argument \"project_id\" on field \"create_project_repository\" of type \"RootMutationType\".",
+    "Unknown argument \"name\" on field \"create_project_repository\" of type \"RootMutationType\".",
+    "Unknown argument \"origin\" on field \"create_project_repository\" of type \"RootMutationType\"."
+  ],
+  "delete": [
+    "Cannot query field \"delete_project_repository\" on type \"RootMutationType\". Did you mean \"createProject\", \"deleteArtifact\", \"deleteCodeRef\", \"deleteProject\", or \"deleteSection\"?",
+    "Unknown argument \"id\" on field \"delete_project_repository\" of type \"RootMutationType\"."
+  ],
+  "evidence": [
+    "Cannot query field \"capability_evidence\" on type \"Daemon\". Did you mean \"capabilities\"?"
+  ],
+  "project": [
+    "Unknown type \"PlacementPolicy\".",
+    "Unknown type \"ProjectRepository\".",
+    "Cannot query field \"repositories\" on type \"Project\". Did you mean \"requireLocations\"?",
+    "Cannot query field \"placement_policy\" on type \"Project\"."
+  ],
+  "set_project": [
+    "Unknown type \"PlacementPolicy\".",
+    "Cannot query field \"set_project_placement_policy\" on type \"RootMutationType\". Did you mean \"setProjectLocation\"?",
+    "Unknown argument \"project_id\" on field \"set_project_placement_policy\" of type \"RootMutationType\".",
+    "Unknown argument \"policy\" on field \"set_project_placement_policy\" of type \"RootMutationType\".",
+    "Unknown type \"PlacementPolicyInput\". Did you mean \"TaskSectionInput\" or \"PlacementDecision\"?"
+  ],
+  "set_task": [
+    "Unknown type \"PlacementPolicy\".",
+    "Cannot query field \"set_task_placement_additions\" on type \"RootMutationType\". Did you mean \"createStepTransition\", \"deleteStepTransition\", \"registerChatInstallation\", \"syncStepTransitions\", or \"syncTaskDependencies\"?",
+    "Unknown argument \"task_id\" on field \"set_task_placement_additions\" of type \"RootMutationType\".",
+    "Unknown argument \"additions\" on field \"set_task_placement_additions\" of type \"RootMutationType\".",
+    "Unknown type \"PlacementPolicyInput\". Did you mean \"TaskSectionInput\" or \"PlacementDecision\"?"
+  ],
+  "task": [
+    "Unknown type \"PlacementPolicy\".",
+    "Cannot query field \"placement_additions\" on type \"Task\". Did you mean \"completedAt\", \"parent\", \"parentId\", \"pinnedLocationId\", or \"placementRequirements\"?",
+    "Cannot query field \"effective_placement_policy\" on type \"Task\"."
+  ],
+  "update": [
+    "Unknown type \"ProjectRepository\".",
+    "Cannot query field \"update_project_repository\" on type \"RootMutationType\". Did you mean \"setProjectLocation\", \"updateArtifact\", \"updateProject\", \"updateSection\", or \"updateStepExecution\"?",
+    "Unknown argument \"id\" on field \"update_project_repository\" of type \"RootMutationType\".",
+    "Unknown argument \"name\" on field \"update_project_repository\" of type \"RootMutationType\".",
+    "Unknown argument \"origin\" on field \"update_project_repository\" of type \"RootMutationType\"."
+  ]
+}

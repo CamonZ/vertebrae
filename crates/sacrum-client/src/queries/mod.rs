@@ -3,6 +3,7 @@ pub mod daemons;
 pub mod executions;
 pub mod notifications;
 pub mod pipeline;
+pub mod placement_policy;
 pub mod project_locations;
 pub mod projects;
 pub mod run_history;

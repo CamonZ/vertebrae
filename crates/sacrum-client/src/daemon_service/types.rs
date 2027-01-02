@@ -149,6 +149,8 @@ pub enum DaemonRefusal {
         "daemon has enrollment history and cannot be unregistered until work ownership is established"
     )]
     OwnershipUnknown,
+    #[error("the task has an active run; its placement cannot change until the run ends")]
+    ActiveRun,
     #[error("{0}")]
     Other(String),
 }
@@ -170,6 +172,14 @@ pub enum DaemonServiceError {
     #[error("this Sacrum does not support project locations; update it to manage them")]
     LocationsUnsupported,
 
+    #[error("this Sacrum does not support placement policies; update it to manage them")]
+    PlacementPolicyUnsupported,
+
+    #[error(
+        "the placement policy has format {0}, which this version cannot read; update Vertebrae"
+    )]
+    PolicyVersionUnsupported(String),
+
     #[error("invalid daemon name: {0}")]
     InvalidName(String),
 
@@ -190,6 +200,8 @@ pub(crate) const REFUSAL_ACTIVE_SESSION: &str =
     "daemon has an active session; disconnect it before unregistering";
 pub(crate) const REFUSAL_OWNERSHIP_UNKNOWN: &str =
     "daemon has enrollment history and cannot be unregistered until work ownership is established";
+
+pub(crate) const REFUSAL_WORKSPACE_LOCKED: &str = "workspace_locked";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum DaemonTransport {
@@ -282,6 +294,7 @@ fn refusal_from_message(message: &str) -> Option<DaemonRefusal> {
         REFUSAL_TERMINAL_STATE => Some(DaemonRefusal::TerminalState),
         REFUSAL_ACTIVE_SESSION => Some(DaemonRefusal::ActiveSession),
         REFUSAL_OWNERSHIP_UNKNOWN => Some(DaemonRefusal::OwnershipUnknown),
+        REFUSAL_WORKSPACE_LOCKED => Some(DaemonRefusal::ActiveRun),
         _ => None,
     }
 }

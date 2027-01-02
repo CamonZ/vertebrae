@@ -5,6 +5,7 @@
 //! Each domain lives in its own submodule; everything is re-exported here so
 //! `crate::models::*` paths stay stable.
 
+mod admission;
 mod agent;
 mod artifact;
 mod execution;
@@ -16,6 +17,7 @@ mod task;
 pub(crate) mod wire;
 mod workflow;
 
+pub use admission::{AdmissionCategory, AdmissionDiagnosis};
 pub use agent::{AgentConfig, PermissionMode, TokenUsage};
 pub use artifact::{
     Artifact, ArtifactLinkMetadata, CreateArtifactInput, GetArtifactByLogicalNameInput,

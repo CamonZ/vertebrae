@@ -17,7 +17,7 @@ use vertebrae_sacrum_client::daemon_service::{
     DaemonBootstrap, DaemonCredentialMetadata, DaemonEnrollmentMetadata, DaemonRefusal,
     DaemonRename, DaemonServiceError, DaemonSummary,
 };
-use vertebrae_sacrum_client::{GraphqlClient, PlacementChange};
+use vertebrae_sacrum_client::{GraphqlClient, PlacementChange, PlacementPolicy, RepositoryChange};
 use vertebrae_sacrum_client::{
     PipelineStepResponse, PipelineStepTransitionResponse, PipelineWorkflowResponse,
     PipelineWorkflowTransitionResponse,
@@ -25,15 +25,18 @@ use vertebrae_sacrum_client::{
 
 use crate::local_server::handlers::LocalServerState;
 use crate::local_server::protocol::{
-    ApiError, ArtifactAttachmentDto, CreateStepRequest, CreateTaskRequest, CreateWorkflowRequest,
-    DaemonBootstrapDto, DaemonBootstrapResultDto, DaemonCredentialMetadataDto,
-    DaemonDetailSnapshotDto, DaemonEnrollmentMetadataDto, DaemonEnrollmentSnapshotDto,
-    DaemonFleetSnapshotDto, DaemonMutationResultDto, DaemonNameUpdateDto, DaemonRecordSummary,
-    LocalServerResult, PipelineStepDto, PipelineStepTransitionDto, PipelineSummaryDto,
-    PipelineTaskCountsDto, PipelineWorkflowDto, PipelineWorkflowTransitionDto,
-    ProjectLocationMutationResultDto, ProjectLocationsSnapshotDto, RemoteWorkspaceSnapshotDto,
-    StopRunTargetDto, TaskPlacementResultsDto, TaskPlacementsSnapshotDto, UpdateStepRequest,
-    UpdateTaskRequest, UpdateWorkflowRequest, WorkflowTransitionDetailsDto, WorkflowWithTasksDto,
+    ApiError, ArtifactAttachmentDto, CapabilityEvidenceSnapshotDto, CreateStepRequest,
+    CreateTaskRequest, CreateWorkflowRequest, DaemonBootstrapDto, DaemonBootstrapResultDto,
+    DaemonCredentialMetadataDto, DaemonDetailSnapshotDto, DaemonEnrollmentMetadataDto,
+    DaemonEnrollmentSnapshotDto, DaemonFleetSnapshotDto, DaemonMutationResultDto,
+    DaemonNameUpdateDto, DaemonRecordSummary, LocalServerResult, PipelineStepDto,
+    PipelineStepTransitionDto, PipelineSummaryDto, PipelineTaskCountsDto, PipelineWorkflowDto,
+    PipelineWorkflowTransitionDto, ProjectLocationMutationResultDto, ProjectLocationsSnapshotDto,
+    ProjectPlacementSnapshotDto, ProjectPolicyMutationResultDto,
+    ProjectRepositoryMutationResultDto, RemoteWorkspaceSnapshotDto, StopRunTargetDto,
+    TaskPlacementPolicySnapshotDto, TaskPlacementResultsDto, TaskPlacementsSnapshotDto,
+    UpdateStepRequest, UpdateTaskRequest, UpdateWorkflowRequest, WorkflowTransitionDetailsDto,
+    WorkflowWithTasksDto,
 };
 use crate::workspace_reads::{
     WorkspaceReadError, WorkspaceReadOperation, WorkspaceReadTarget, read_from_owner,
@@ -1318,10 +1321,17 @@ fn daemon_service_err(error: DaemonServiceError) -> ApiError {
             DaemonRefusal::OwnershipUnknown => {
                 ApiError::new("ownership_unknown", refusal.to_string())
             }
+            DaemonRefusal::ActiveRun => ApiError::new("active_run", refusal.to_string()),
             DaemonRefusal::Other(message) => ApiError::new("unknown_refusal", message),
         },
         unsupported @ DaemonServiceError::LocationsUnsupported => {
             ApiError::new("locations_unsupported", unsupported.to_string())
+        }
+        unsupported @ DaemonServiceError::PlacementPolicyUnsupported => {
+            ApiError::new("placement_policy_unsupported", unsupported.to_string())
+        }
+        newer @ DaemonServiceError::PolicyVersionUnsupported(_) => {
+            ApiError::new("policy_version_unsupported", newer.to_string())
         }
         DaemonServiceError::InvalidName(message) => ApiError::new("invalid_name", message),
         DaemonServiceError::MalformedResponse(message) => {
@@ -1639,6 +1649,119 @@ pub(super) async fn place_tasks(
         TaskPlacementResultsDto {
             connection_id,
             results,
+        },
+    ))
+}
+
+pub(super) async fn get_project_placement(
+    state: &LocalServerState,
+    connection_id: &str,
+    project_id: ProjectId,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, placement) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.project_placement(project_id).await
+        })
+        .await?;
+    Ok(LocalServerResult::ProjectPlacement(
+        ProjectPlacementSnapshotDto {
+            connection_id,
+            placement,
+        },
+    ))
+}
+
+pub(super) async fn set_project_placement_policy(
+    state: &LocalServerState,
+    connection_id: &str,
+    project_id: ProjectId,
+    policy: Option<&PlacementPolicy>,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, policy) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client
+                .set_project_placement_policy(project_id, policy)
+                .await
+        })
+        .await?;
+    Ok(LocalServerResult::ProjectPolicyMutation(
+        ProjectPolicyMutationResultDto {
+            connection_id,
+            policy,
+        },
+    ))
+}
+
+pub(super) async fn get_task_placement_policy(
+    state: &LocalServerState,
+    connection_id: &str,
+    task_id: TaskId,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, policy) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.task_placement_policy(task_id).await
+        })
+        .await?;
+    Ok(LocalServerResult::TaskPlacementPolicy(
+        TaskPlacementPolicySnapshotDto {
+            connection_id,
+            policy,
+        },
+    ))
+}
+
+pub(super) async fn set_task_placement_additions(
+    state: &LocalServerState,
+    connection_id: &str,
+    task_id: TaskId,
+    additions: Option<&PlacementPolicy>,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, policy) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client
+                .set_task_placement_additions(task_id, additions)
+                .await
+        })
+        .await?;
+    Ok(LocalServerResult::TaskPlacementPolicy(
+        TaskPlacementPolicySnapshotDto {
+            connection_id,
+            policy,
+        },
+    ))
+}
+
+pub(super) async fn change_project_repository(
+    state: &LocalServerState,
+    connection_id: &str,
+    change: &RepositoryChange,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, repository) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.change_project_repository(change).await
+        })
+        .await?;
+    Ok(LocalServerResult::ProjectRepositoryMutation(
+        ProjectRepositoryMutationResultDto {
+            connection_id,
+            repository,
+        },
+    ))
+}
+
+pub(super) async fn list_capability_evidence(
+    state: &LocalServerState,
+    connection_id: &str,
+) -> Result<LocalServerResult, ApiError> {
+    let (connection_id, daemons) =
+        with_daemon_connection(state, connection_id, |client| async move {
+            client.capability_evidence().await
+        })
+        .await?;
+    Ok(LocalServerResult::CapabilityEvidence(
+        CapabilityEvidenceSnapshotDto {
+            connection_id,
+            daemons,
         },
     ))
 }

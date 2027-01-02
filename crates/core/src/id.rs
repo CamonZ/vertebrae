@@ -27,6 +27,9 @@ pub mod kind {
         Artifact,
         Notification,
         SessionLog,
+        /// A repository that a project's owner declared. Renaming it or moving
+        /// its remote keeps the ID.
+        ProjectRepository,
     );
 }
 
@@ -47,6 +50,7 @@ pub type UserId = Id<kind::User>;
 pub type ArtifactId = Id<kind::Artifact>;
 pub type NotificationId = Id<kind::Notification>;
 pub type SessionLogId = Id<kind::SessionLog>;
+pub type ProjectRepositoryId = Id<kind::ProjectRepository>;
 
 impl<K> Id<K> {
     pub const fn from_uuid(uuid: Uuid) -> Self {

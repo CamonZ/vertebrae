@@ -1350,6 +1350,7 @@ impl Memory {
             triggered_by_step_execution_id: None,
             actual_location_id: None,
             actual_daemon_id: None,
+            admission_diagnosis: None,
             inserted_at: Some(now),
             updated_at: Some(now),
         };

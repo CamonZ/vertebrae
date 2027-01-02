@@ -35,8 +35,8 @@ pub use execution_settings::{OutputVerbosity, SpeedTier};
 pub use id::fixture_id;
 pub use id::{
     ArtifactId, Id, InvalidId, InvalidTaskKey, InvalidTaskRef, NotificationId, ProjectId,
-    SessionLogId, StepExecutionId, StepId, TaskId, TaskKey, TaskRef, TaskRunId, UserId, WorkflowId,
-    WorkflowTransitionId, is_short_id,
+    ProjectRepositoryId, SessionLogId, StepExecutionId, StepId, TaskId, TaskKey, TaskRef,
+    TaskRunId, UserId, WorkflowId, WorkflowTransitionId, is_short_id,
 };
 pub use model_catalog::{
     BuiltinProvider, DEFAULT_TYPESAFE_MODEL, ProviderAgentOptionMismatch, ProviderModelMismatch,
@@ -75,13 +75,13 @@ pub use workflow_service::{
 
 // Re-export domain models for convenience
 pub use models::{
-    AgentConfig, Artifact, ArtifactLinkMetadata, BlockerNode, CodeRef, ComparedRevision,
-    CreateArtifactInput, ExecuteConfig, ExecutionStatus, GetArtifactByLogicalNameInput,
-    HumanInputConfig, HumanInputDraft, HumanInputDraftViolation, Level, LlmInferenceConfig,
-    PermissionMode, Priority, ProjectFreshness, ProjectRevisions, RevisionRelation, RouteConfig,
-    RunState, STEP_CONFIG_VERSION, Section, SectionType, SessionDirective, SessionLog, SessionMode,
-    Step, StepConfig, StepExecution, StepKind, StepType, StepUpdate, StructuredInferenceConfig,
-    TargetObservation, TargetUnknown, Task, TaskFilter, TaskRun, TaskRunControls, TaskRunStatus,
-    TaskRunSummary, TaskRunTrace, TaskUpdate, TokenUsage, UpdateArtifactInput, WaitChildrenConfig,
-    Workflow, WorkflowTransition,
+    AdmissionCategory, AdmissionDiagnosis, AgentConfig, Artifact, ArtifactLinkMetadata,
+    BlockerNode, CodeRef, ComparedRevision, CreateArtifactInput, ExecuteConfig, ExecutionStatus,
+    GetArtifactByLogicalNameInput, HumanInputConfig, HumanInputDraft, HumanInputDraftViolation,
+    Level, LlmInferenceConfig, PermissionMode, Priority, ProjectFreshness, ProjectRevisions,
+    RevisionRelation, RouteConfig, RunState, STEP_CONFIG_VERSION, Section, SectionType,
+    SessionDirective, SessionLog, SessionMode, Step, StepConfig, StepExecution, StepKind, StepType,
+    StepUpdate, StructuredInferenceConfig, TargetObservation, TargetUnknown, Task, TaskFilter,
+    TaskRun, TaskRunControls, TaskRunStatus, TaskRunSummary, TaskRunTrace, TaskUpdate, TokenUsage,
+    UpdateArtifactInput, WaitChildrenConfig, Workflow, WorkflowTransition,
 };

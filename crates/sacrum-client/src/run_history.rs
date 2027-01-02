@@ -205,7 +205,9 @@ impl GraphqlClient {
         let variables = json!({
             "project": project, "root": root, "before": before, "limit": PAGE_LIMIT,
         });
-        let page: WireRunTree = self.execute(&query, variables, "task_run_timeline").await?;
+        let page: WireRunTree = self
+            .execute_run_read(&query, variables, "task_run_timeline")
+            .await?;
 
         Ok(RunTreePage {
             runs: page.entries,
@@ -222,7 +224,7 @@ impl GraphqlClient {
         let query = with_fragments(RUN_EXECUTIONS, &[HISTORY_RUN_FIELDS, RUN_EXECUTION_FIELDS]);
         let variables = json!({ "run": run, "before": before, "limit": PAGE_LIMIT });
         let page: WireRunExecutions = self
-            .execute(&query, variables, "task_run_executions")
+            .execute_run_read(&query, variables, "task_run_executions")
             .await?;
 
         Ok(RunExecutionsPage {
