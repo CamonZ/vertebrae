@@ -48,6 +48,14 @@ fn host(index: usize) -> Value {
     })
 }
 
+fn run(task: &Value) -> Value {
+    json!({
+        "id": Uuid::from_u128(0x50), "task_id": task, "project_id": Uuid::from_u128(0x60),
+        "status": "queued", "latest_step_execution_id": null,
+        "actual_daemon_id": null, "actual_location_id": null, "admission_diagnosis": null,
+    })
+}
+
 /// Sacrum's side of placement, with the rules of its `Tasks.Placement`.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct TaskState {
@@ -147,7 +155,7 @@ impl Sacrum {
             "pinned_location_id": task.pin.map(location),
             "placement_requirements": task.requirements,
             "workspace": workspace,
-            "run_controls": { "active_run": task.running.then(|| json!({ "id": "run" })) },
+            "run_controls": { "active_run": task.running.then(|| run(id)) },
             "current_step": { "config": task.step_config },
             "project": {
                 "require_locations": self.require_locations,

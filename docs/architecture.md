@@ -548,7 +548,10 @@ and `list_capability_evidence`. Two errors tell clients to disable their control
 `TaskRun.admission_diagnosis` says why a run could not start, even before its first step
 execution. Null means that nothing stands in its way. It is absent when unknown, as in
 live events and from a Sacrum without diagnoses; reading the run again gets it. Branch on
-its `category`, since codes are an open set.
+its `category`, since codes are an open set. `task_placement/active_run.rs` turns it into
+the `active_run` of a `TaskPlacement`, with names for its locations and tasks. `vtb place`,
+`vtb show` and the GUI all show that one value, and word it themselves. Fields that an
+older Sacrum rejects are left out of the query, and the run is then `unexplained`.
 
 A task's changes and conversations can be read from the location that holds it.
 The asking daemon handles `read_remote_workspace` by opening a user socket and

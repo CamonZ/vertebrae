@@ -1717,6 +1717,12 @@ age of the reports they rest on. It opens `AssignLocationsDialog`, which changes
 any number of tasks at once. `usePlaceTasks` succeeds with one outcome per task:
 saved tasks are deselected, and the others stay selected with their reason.
 
+The same read says why an active run [cannot start yet](vtb-guide/locations.md#when-a-run-cannot-start).
+`RunWaitDetails` shows it for the task, and `TaskChildren` counts and names the
+waits of its children with `runWait.ts`. Live run events carry no reason, so
+`useTaskRunChangeListener` reads the placements of the changed task again. When that
+fails, the last answer stays, and `StaleNotice` says how old it is.
+
 What a project or ticket requires of a machine is edited in `RequirementsDialog`,
 opened from `ProjectPanel` and `TaskPlacementControl`. It edits a `RequirementsDraft`
 and always shows `useRequirementsPreview` of it before **Save** is offered. The daemon

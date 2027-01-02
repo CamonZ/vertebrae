@@ -2513,7 +2513,7 @@ export type RequestedPlacement = { kind: "automatic" } | { kind: "pinned"; locat
 /**
  * Why a task cannot start at a location now.
  */
-export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "project_undecided" } | { kind: "checkout_missing" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "cannot_launch"; steps: BlockingStep[] } | { kind: "requirements_unmet"; unmet: string[] } | { kind: "degraded" } | { kind: "saturated" } | { kind: "resources_unknown"; resources: string[] } | { kind: "insufficient_resources"; resources: string[] } | { kind: "other"; reason: string }
+export type Obstacle = { kind: "offline" } | { kind: "project_disabled" } | { kind: "project_undecided" } | { kind: "checkout_missing" } | { kind: "checkout_not_ready" } | { kind: "draining" } | { kind: "missing_capability"; requirement: string } | { kind: "cannot_launch"; steps: BlockingStep[] } | { kind: "requirements_unmet"; unmet: string[] } | { kind: "degraded" } | { kind: "saturated" } | { kind: "resources_unknown"; resources: string[] } | { kind: "insufficient_resources"; resources: string[] } | { kind: "inputs_unavailable" } | { kind: "other"; reason: string }
 /**
  * What a location's last report says against launching a step.
  */
@@ -2530,10 +2530,34 @@ export type BlockingStep = { task_id: string; workflow_id: string; workflow_name
  */
 export type LocationCandidate = { location_id: string | null; name: string; considered: boolean; last_reported_at: string | null; obstacles: Obstacle[] }
 /**
- * The location that holds a task's workspace.
+ * A location that a task or its run is tied to.
  */
 export type ResolvedPlacement = { daemon_id: string; location_id: string | null; name: string | null }
-export type TaskPlacement = { task_id: string; key: string | null; title: string; requested: RequestedPlacement; resolved: ResolvedPlacement | null; worktree_path: string | null; requirements: string[]; requirements_enforced: boolean; has_active_run: boolean; candidates: LocationCandidate[] }
+/**
+ * `title` is null when the dependency was removed since Sacrum's check.
+ */
+export type BlockingTask = { id: string; key: string | null; title: string | null }
+/**
+ * Sacrum's reason for not starting a run. `expected` is where the run has to
+ * start; null when any eligible location will do or none was looked at yet.
+ * Without `automatic_retry`, Sacrum only checks again after an assignment
+ * changed or the task was run again.
+ */
+export type StartBlocker = { code: string; category: AdmissionCategory; expected: ResolvedPlacement | null; tasks: BlockingTask[]; next_action: string; automatic_retry: boolean; since: string }
+/**
+ * What an active run waits for before its next step can start. `queued` has
+ * no step yet and nothing in its way; `unexplained` comes from a Sacrum that
+ * does not record why.
+ */
+export type RunWait = { kind: "none" } | { kind: "queued" } | { kind: "unexplained" } | { kind: "blocked"; blocker: StartBlocker }
+/**
+ * `runs_at` is where the run executes, null before Sacrum placed it.
+ */
+export type ActiveRun = { id: string; status: TaskRunStatus; runs_at: ResolvedPlacement | null; wait: RunWait }
+/**
+ * `resolved` holds the task's workspace. Older daemons leave `active_run` out.
+ */
+export type TaskPlacement = { task_id: string; key: string | null; title: string; requested: RequestedPlacement; resolved: ResolvedPlacement | null; worktree_path: string | null; requirements: string[]; requirements_enforced: boolean; has_active_run: boolean; active_run?: ActiveRun | null; candidates: LocationCandidate[] }
 /**
  * What to change about where tasks run. Whatever is null stays as it is.
  */

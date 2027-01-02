@@ -157,7 +157,9 @@ vtb place VTB-3 --no-requirements
 |---|---|
 | `requested` | The pinned location, or `automatic` |
 | `resolved` | The location a run assigned the task to; it stays there |
-| `run` | Shown while the task runs. Its own step counts towards the use of its location |
+| `run` | The state of the active run. A step it has started counts towards the use of its location |
+| `runs at` | Where the active run executes, which need not be where the workspace is |
+| `waiting` | Why the active run [cannot start yet](#when-a-run-cannot-start) |
 | `eligible` | Where the task could start now. Sacrum takes the first |
 | `blocked` | Sacrum's reason for passing over a location that the task may use |
 | `excluded` | A location that Sacrum does not consider because it has no available checkout |
@@ -172,6 +174,44 @@ provider of the current workflow step always counts as one. Sacrum only checks
 requirements in a project that
 [enforces capabilities](#requiring-something-of-a-machine); elsewhere `requires`
 says that they are not enforced.
+
+### When a run cannot start
+
+A queued run that Sacrum cannot start says why in `vtb place`, also before it has any
+step. `vtb show` lists the same under **Waiting to start**, for the task and for its
+children:
+
+```text
+VTB-12  Move the market processor to the new feed
+  requested  automatic
+  resolved   Omarchy
+  run        queued
+  runs at    nowhere yet
+  waiting    its workspace is at Omarchy, but the run has to start at Mac
+  expected   Mac
+  next       Stop this run and start the task on its own at its assigned location, or move its workspace to the expected location first
+  since      2027-01-02 11:30 UTC; Sacrum checks again only after an assignment changed or the task was run again
+```
+
+| Line | Meaning |
+|---|---|
+| `expected` | The location where the run has to start |
+| `waits for` | A task that has to complete first, one line each |
+| `next` | What Sacrum suggests |
+| `since` | When Sacrum first came to this answer, and whether it checks again by itself |
+
+Vertebrae only shows this. It never gives up a worktree, moves a workspace or restarts
+a run for you. An older Sacrum does not record the reason; `waiting` then says so.
+
+With `--json`, a placement with an active run has `active_run` (`id`, `status`,
+`runs_at`, `wait`). The `kind` of `wait` is `none`, `queued` (nothing in its way),
+`unexplained` (an older Sacrum) or `blocked`, which adds a `blocker` with `code`,
+`category`, `expected`, `tasks`, `next_action`, `automatic_retry` and `since`. Branch on
+the `category`, since codes are an open set. `vtb show --json` lists these placements
+as `waiting`, or has a `waiting_error` when they could not be read.
+
+In the GUI the reason stands under the task's properties, with links to the tasks it
+waits for. A parent counts the children that cannot start and names the reason of each.
 
 ### Seeing a task's work
 
@@ -211,6 +251,7 @@ the requirements or resources behind a reason:
 | `location_saturated` | Runs as many steps as its limit allows |
 | `resources_unknown` | Has not lately reported the resources asked for |
 | `insufficient_resources` | Has too little left of them |
+| `dependency_inputs_unavailable` | Cannot read what a dependency of the task produced |
 
 Each of the `blocking_steps` has the `workflow_name`, `step_name`, `provider`,
 `harness` and `model` it needs, and a `problem`:

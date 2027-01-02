@@ -1,10 +1,13 @@
 import type {
+  AdmissionCategory,
   BlockingStep,
   LocationCandidate,
   Obstacle,
   PlacementChange,
   PlacementOutcome,
   RequestedPlacement,
+  ResolvedPlacement,
+  StartBlocker,
   TaskPlacement,
 } from "../../bindings";
 import { formatAgo } from "../../utils/formatRelative";
@@ -29,6 +32,7 @@ const PLAIN_OBSTACLES = {
   draining: "takes no new work",
   degraded: "something it offers is not working",
   saturated: "all its slots are taken",
+  inputs_unavailable: "cannot read what a dependency produced",
 } as const;
 
 function explainProblem({ provider, harness, model, operation, problem }: BlockingStep): string {
@@ -111,9 +115,11 @@ export function requestedLabel({ requested, candidates }: TaskPlacement): string
   return pin?.name ?? NO_LONGER_ENROLLED;
 }
 
+export const locationName = ({ name }: ResolvedPlacement): string => name ?? NO_LONGER_ENROLLED;
+
 /** Null until a run has assigned the task to a location. */
 export function resolvedLabel({ resolved }: TaskPlacement): string | null {
-  return resolved && (resolved.name ?? NO_LONGER_ENROLLED);
+  return resolved && locationName(resolved);
 }
 
 export const resolvedLocationId = ({ resolved }: TaskPlacement) => resolved?.location_id;
@@ -128,6 +134,21 @@ function closestTo(considered: LocationCandidate[]): LocationCandidate[] {
   return hosting.length > 0 ? hosting : considered;
 }
 
+export const blockerOf = ({ active_run }: TaskPlacement): StartBlocker | null =>
+  active_run?.wait.kind === "blocked" ? active_run.wait.blocker : null;
+
+const LOCATION_CATEGORIES: ReadonlySet<AdmissionCategory> = new Set<AdmissionCategory>([
+  "missing_evidence",
+  "health",
+  "capacity",
+]);
+
+/** Whether what the locations last reported may say more about the wait. */
+export function waitsForLocation(placement: TaskPlacement): boolean {
+  const blocker = blockerOf(placement);
+  return blocker ? LOCATION_CATEGORIES.has(blocker.category) : placement.active_run?.wait.kind === "unexplained";
+}
+
 const DEPENDS_ON_REPORTS: ReadonlySet<Obstacle["kind"]> = new Set<Obstacle["kind"]>([
   "offline",
   "saturated",
@@ -137,7 +158,8 @@ const DEPENDS_ON_REPORTS: ReadonlySet<Obstacle["kind"]> = new Set<Obstacle["kind
 
 /** How old the reports are that keep a task from starting; empty when none does. */
 export function reportAges(placement: TaskPlacement, now: Date): string {
-  if (eligibilityOf(placement).state !== "blocked") return "";
+  const waits = eligibilityOf(placement).state === "blocked" || waitsForLocation(placement);
+  if (!waits || !locationObstacles(placement)) return "";
 
   return closestTo(consideredBy(placement))
     .filter(({ obstacles }) => obstacles.some(({ kind }) => DEPENDS_ON_REPORTS.has(kind)))
@@ -152,22 +174,32 @@ export interface Eligibility {
   text: string;
 }
 
-export function eligibilityOf(placement: TaskPlacement): Eligibility {
-  if (placement.has_active_run) {
-    return { state: "locked", text: "Running, so its location cannot change" };
-  }
-
+/** Why no location can take the task; empty while one can. */
+export function locationObstacles(placement: TaskPlacement): string {
   const considered = consideredBy(placement);
-  const eligible = considered.filter((candidate) => candidate.obstacles.length === 0);
-  if (eligible.length > 0) {
-    return { state: "eligible", text: `Can start at ${eligible.map(({ name }) => name).join(", ")}` };
-  }
-  if (considered.length === 0) {
-    return { state: "blocked", text: "Cannot start: no enrolled location is allowed" };
-  }
+  if (considered.length === 0) return "Cannot start: no enrolled location is allowed";
+  if (considered.some(({ obstacles }) => obstacles.length === 0)) return "";
 
   const reasons = closestTo(considered).map(({ name, obstacles }) => `${name} (${obstacles.map(explainObstacle).join(", ")})`);
-  return { state: "blocked", text: `Cannot start at ${reasons.join(" or ")}` };
+  return `Cannot start at ${reasons.join(" or ")}`;
+}
+
+export function eligibilityOf(placement: TaskPlacement): Eligibility {
+  if (placement.has_active_run) {
+    const waits = placement.active_run && placement.active_run.wait.kind !== "none";
+    return {
+      state: "locked",
+      text: waits
+        ? "Waiting to start, so its location cannot change until its run is stopped"
+        : "Running, so its location cannot change",
+    };
+  }
+
+  const obstacles = locationObstacles(placement);
+  if (obstacles) return { state: "blocked", text: obstacles };
+
+  const eligible = consideredBy(placement).filter((candidate) => candidate.obstacles.length === 0);
+  return { state: "eligible", text: `Can start at ${eligible.map(({ name }) => name).join(", ")}` };
 }
 
 /**

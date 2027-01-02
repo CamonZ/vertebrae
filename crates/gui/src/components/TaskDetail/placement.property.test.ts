@@ -18,6 +18,7 @@ const OBSTACLES: Obstacle[] = [
   { kind: "cannot_launch", steps: [blockingStep()] },
   { kind: "saturated" },
   { kind: "resources_unknown", resources: ["memory_mib"] },
+  { kind: "inputs_unavailable" },
   { kind: "insufficient_resources", resources: ["memory_mib", "accelerator:cuda"] },
 ];
 

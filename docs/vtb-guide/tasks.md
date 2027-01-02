@@ -222,12 +222,14 @@ has a readable key, omitted when null), workflow position and
 previous/next steps, run state and controls, recent task-local run history,
 description, structured sections, relationships, and code references.
 Checklist items are rendered with checkboxes, and testing criteria show linked
-code refs inline. Completed blockers are omitted from the `Blocked by` list,
+code refs inline. Runs of the task or its children that cannot start yet are explained
+under [Waiting to start](locations.md#when-a-run-cannot-start). Completed blockers are omitted from the `Blocked by` list,
 while children and downstream `Blocks` relationships are shown as summaries.
 
 Under `--json`, the command returns the structured task detail object directly,
 with canonical `id`, optional `number` and `key` (omitted when null),
-`workflow`, `run_controls`, `run_history`, `sections`, `code_refs`,
+`workflow`, `run_controls`, `run_history`, `waiting` (omitted when nothing waits),
+`sections`, `code_refs`,
 `parent`, `children`, `blocked_by`, `blocks`, `archived`, and `parent_id`.
 
 ### Finding Actionable Work

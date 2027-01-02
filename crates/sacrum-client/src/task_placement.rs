@@ -14,7 +14,7 @@ use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
-use vertebrae_core::{TaskId, TaskKey};
+use vertebrae_core::{TaskId, TaskKey, TaskRun};
 
 use crate::GraphqlClient;
 use crate::capabilities::{CapabilityReport, normalize_name};
@@ -26,8 +26,7 @@ use crate::error::SacrumClientError;
 use crate::project_locations::{CheckoutRow, DaemonRow, Standing};
 use crate::queries::project_locations::CHECKOUT_FIELDS;
 use crate::queries::task_placement::{
-    PLACE_TASK, PLACEMENT_DECISION_FIELDS, PLACEMENT_DECISION_WITHOUT_STEPS_FIELDS,
-    PLACEMENT_HOSTS, TASK_PLACEMENT_FIELDS,
+    OPTIONAL_FIELDS, PLACE_TASK, PLACEMENT_DECISION_FIELDS, PLACEMENT_HOSTS, TASK_PLACEMENT_FIELDS,
 };
 use crate::resources::PlacementRequest;
 
@@ -86,6 +85,8 @@ pub enum Obstacle {
     InsufficientResources {
         resources: Vec<String>,
     },
+    /// The location cannot read what a dependency of the task produced.
+    InputsUnavailable,
     /// A reason of Sacrum that this version does not know.
     Other {
         reason: String,
@@ -109,7 +110,7 @@ pub struct LocationCandidate {
     pub obstacles: Vec<Obstacle>,
 }
 
-/// The location that holds a task's workspace.
+/// A location that a task or its run is tied to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ResolvedPlacement {
@@ -126,7 +127,8 @@ pub struct TaskPlacement {
     pub key: Option<TaskKey>,
     pub title: String,
     pub requested: RequestedPlacement,
-    /// None until a run assigns the task to a location.
+    /// The location that holds the task's workspace. None until a run assigns
+    /// the task to a location.
     pub resolved: Option<ResolvedPlacement>,
     /// Can be set without a resolved location.
     pub worktree_path: Option<String>,
@@ -135,6 +137,9 @@ pub struct TaskPlacement {
     pub requirements_enforced: bool,
     /// Placement cannot change during a run.
     pub has_active_run: bool,
+    /// The run behind `has_active_run`. Daemons that predate it leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_run: Option<ActiveRun>,
     pub candidates: Vec<LocationCandidate>,
 }
 
@@ -214,6 +219,8 @@ struct TaskRow {
     workspace: Option<WorkspaceRow>,
     run_controls: Option<RunControlsRow>,
     current_step: Option<StepRow>,
+    #[serde(default)]
+    blockers: Option<Vec<BlockingTask>>,
     project: ProjectRow,
 }
 
@@ -225,7 +232,7 @@ struct WorkspaceRow {
 
 #[derive(Deserialize)]
 struct RunControlsRow {
-    active_run: Option<Value>,
+    active_run: Option<TaskRun>,
 }
 
 #[derive(Deserialize)]
@@ -315,6 +322,7 @@ impl HostRow {
             PlacementReason::InsufficientResources => {
                 vec![Obstacle::InsufficientResources { resources: unmet() }]
             }
+            PlacementReason::DependencyInputsUnavailable => vec![Obstacle::InputsUnavailable],
             PlacementReason::Other(reason) => vec![Obstacle::Other {
                 reason: reason.clone(),
             }],
@@ -416,14 +424,11 @@ impl TaskRow {
             })
             .collect();
 
-        let resolved = assigned_to.map(|daemon_id| {
-            let host = hosts.iter().find(|host| host.daemon.id == daemon_id);
-            ResolvedPlacement {
-                daemon_id,
-                location_id: host.and_then(|host| host.daemon.location_id),
-                name: host.map(|host| host.daemon.display_name.clone()),
-            }
-        });
+        let blockers = self.blockers.unwrap_or_default();
+        let active_run = self
+            .run_controls
+            .and_then(|controls| controls.active_run)
+            .map(|run| ActiveRun::new(run, hosts, &blockers));
 
         TaskPlacement {
             task_id: self.id,
@@ -433,15 +438,30 @@ impl TaskRow {
                 Some(location_id) => RequestedPlacement::Pinned { location_id },
                 None => RequestedPlacement::Automatic,
             },
-            resolved,
+            resolved: ResolvedPlacement::find(hosts, assigned_to, None),
             worktree_path,
             requirements,
             requirements_enforced: self.project.require_capabilities,
-            has_active_run: self
-                .run_controls
-                .is_some_and(|controls| controls.active_run.is_some()),
+            has_active_run: active_run.is_some(),
+            active_run,
             candidates,
         }
+    }
+}
+
+impl ResolvedPlacement {
+    /// Runs from before locations were recorded only name one of the two.
+    fn find(hosts: &[HostRow], daemon_id: Option<Uuid>, location_id: Option<Uuid>) -> Option<Self> {
+        let host = hosts.iter().find(|host| match daemon_id {
+            Some(id) => host.daemon.id == id,
+            None => location_id.is_some() && host.daemon.location_id == location_id,
+        });
+
+        Some(Self {
+            daemon_id: daemon_id.or(host.map(|host| host.daemon.id))?,
+            location_id: location_id.or(host.and_then(|host| host.daemon.location_id)),
+            name: host.map(|host| host.daemon.display_name.clone()),
+        })
     }
 }
 
@@ -574,22 +594,25 @@ impl GraphqlClient {
             );
             variables.insert(format!("id{index}"), json!(id));
         }
-        let query = |decision_fields| {
-            with_fragments(
-                &format!("query TaskPlacements({parameters}) {{ {PLACEMENT_HOSTS} {roots} }}"),
-                &[TASK_PLACEMENT_FIELDS, CHECKOUT_FIELDS, decision_fields],
-            )
-        };
+        let query = with_fragments(
+            &format!("query TaskPlacements({parameters}) {{ {PLACEMENT_HOSTS} {roots} }}"),
+            &[
+                TASK_PLACEMENT_FIELDS,
+                CHECKOUT_FIELDS,
+                PLACEMENT_DECISION_FIELDS,
+            ],
+        );
         let variables = Value::Object(variables);
 
-        let mut response = self
-            .execute_compound(&query(PLACEMENT_DECISION_FIELDS), variables.clone())
-            .await;
-        if let Err(error) = &response
-            && lacks_field(error, "blocking_steps")
-        {
-            let query = query(PLACEMENT_DECISION_WITHOUT_STEPS_FIELDS);
-            response = self.execute_compound(&query, variables).await;
+        let mut response = self.execute_compound(&query, variables.clone()).await;
+        if let Err(error) = &response {
+            let supported = OPTIONAL_FIELDS
+                .iter()
+                .filter(|(name, _)| lacks_field(error, name))
+                .fold(query.clone(), |query, (_, field)| query.replace(field, ""));
+            if supported != query {
+                response = self.execute_compound(&supported, variables).await;
+            }
         }
 
         response.map_err(|error| {
@@ -678,11 +701,13 @@ fn take<T: serde::de::DeserializeOwned>(
         .map_err(|error| DaemonServiceError::MalformedResponse(format!("{root}: {error}")))
 }
 
+mod active_run;
 mod explanation;
 mod preview;
 #[cfg(test)]
 mod tests;
 
+pub use active_run::{ActiveRun, BlockingTask, RunWait, StartBlocker};
 use explanation::DecisionRow;
 pub use explanation::{
     BlockingStep, ExcludedLocation, LaunchProblem, PlacementDecision, PlacementExplanation,

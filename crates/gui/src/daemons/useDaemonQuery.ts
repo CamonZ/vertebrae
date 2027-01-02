@@ -16,6 +16,8 @@ export interface DaemonReadResult<T> {
   error: string | null;
   errorKind: DaemonErrorKind | null;
   connectionId: string | null;
+  /** When `data` was read, which a failed refresh leaves as it was. */
+  readAt: number | null;
   refetch: () => void;
 }
 
@@ -91,6 +93,7 @@ export function useDaemonQuery<
         ? daemonErrorKind(query.error)
         : null,
     connectionId: identity,
+    readAt: query.dataUpdatedAt || null,
     refetch: () => void query.refetch(),
   };
 }

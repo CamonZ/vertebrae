@@ -12,6 +12,7 @@ mod ready_tests;
 mod refs_tests;
 mod requirements_tests;
 mod resolve_ids_tests;
+mod run_wait_tests;
 mod run_workflow_tests;
 mod sections_tests;
 mod show_tests;

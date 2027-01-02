@@ -29,7 +29,7 @@ function show(online: boolean, projects: ProjectLocations["projects"]) {
     <QueryClientProvider client={queryClient}>
       <DaemonProjects
         daemon={{ id: "studio" } as Daemon}
-        read={{ data, isLoading: false, isRefreshing: false, error: null, errorKind: null, connectionId: "identity-a", refetch: vi.fn() }}
+        read={{ data, isLoading: false, isRefreshing: false, error: null, errorKind: null, connectionId: "identity-a", readAt: null, refetch: vi.fn() }}
       />
     </QueryClientProvider>
   );

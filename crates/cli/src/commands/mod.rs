@@ -24,6 +24,7 @@ pub mod ready;
 pub mod r#ref;
 pub mod refs;
 pub mod requirements;
+mod run_wait;
 pub mod run_workflow;
 pub mod section;
 pub mod sections;

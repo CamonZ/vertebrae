@@ -1,8 +1,26 @@
+use super::executions::{ADMISSION_DIAGNOSIS, admission_diagnosis};
+
+macro_rules! blocking_steps {
+    () => {
+        "blocking_steps { task_id workflow_id workflow_name step_id step_name \
+         operation harness provider model problem }"
+    };
+}
+
+/// What older Sacrums lack, each with the selection to leave out for them.
+pub const OPTIONAL_FIELDS: [(&str, &str); 4] = [
+    ("blocking_steps", blocking_steps!()),
+    ("admission_diagnosis", ADMISSION_DIAGNOSIS),
+    ("actual_daemon_id", "actual_daemon_id"),
+    ("actual_location_id", "actual_location_id"),
+];
+
 /// What decides where one task runs.
 ///
 /// Only these step types name a provider, and Sacrum requires it of the
 /// location along with the task's own requirements.
-pub const TASK_PLACEMENT_FIELDS: &str = r#"
+pub const TASK_PLACEMENT_FIELDS: &str = concat!(
+    r#"
     fragment TaskPlacementFields on Task {
         id
         key
@@ -16,7 +34,21 @@ pub const TASK_PLACEMENT_FIELDS: &str = r#"
         run_controls {
             active_run {
                 id
+                task_id
+                project_id
+                status
+                latest_step_execution_id
+                actual_daemon_id
+                actual_location_id
+                "#,
+    admission_diagnosis!(),
+    r#"
             }
+        }
+        blockers {
+            id
+            key
+            title
         }
         current_step {
             config {
@@ -36,39 +68,23 @@ pub const TASK_PLACEMENT_FIELDS: &str = r#"
             }
         }
     }
-"#;
+"#
+);
 
 /// Sacrum's own answer about one location for a task.
-pub const PLACEMENT_DECISION_FIELDS: &str = r#"
+pub const PLACEMENT_DECISION_FIELDS: &str = concat!(
+    r#"
     fragment PlacementDecisionFields on PlacementDecision {
         daemon_id
         location_id
         reason
         unmet
-        blocking_steps {
-            task_id
-            workflow_id
-            workflow_name
-            step_id
-            step_name
-            operation
-            harness
-            provider
-            model
-            problem
-        }
+        "#,
+    blocking_steps!(),
+    r#"
     }
-"#;
-
-/// For a Sacrum that does not check what a location can launch.
-pub const PLACEMENT_DECISION_WITHOUT_STEPS_FIELDS: &str = r#"
-    fragment PlacementDecisionFields on PlacementDecision {
-        daemon_id
-        location_id
-        reason
-        unmet
-    }
-"#;
+"#
+);
 
 /// The root field that lists the locations tasks can be placed at.
 pub const PLACEMENT_HOSTS: &str = r#"

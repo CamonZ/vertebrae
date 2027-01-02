@@ -599,6 +599,7 @@ fn explain_obstacle(obstacle: &Obstacle) -> String {
         Obstacle::InsufficientResources { resources } => {
             format!("does not have enough {} left", resources.join(", "))
         }
+        Obstacle::InputsUnavailable => "cannot read what a dependency produced".into(),
         Obstacle::Other { reason } => reason.clone(),
     }
 }
