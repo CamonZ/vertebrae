@@ -48,7 +48,7 @@ pub struct AddCheckoutArgs {
     /// The project's full ID in Sacrum
     pub project_id: Uuid,
 
-    /// The checkout's directory
+    /// The checkout's directory, or the folder around the project's repositories
     #[arg(default_value = ".")]
     pub path: PathBuf,
 }

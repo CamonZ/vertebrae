@@ -270,11 +270,17 @@ fn observe_checkout(
     }
 
     let root = current_root(&membership.project_id, state);
+    let origin = state
+        .discovery
+        .folder_origin(&membership.project_id)
+        .map(str::to_owned);
     let supervisor = myself.clone();
     tokio::task::spawn_blocking(move || {
         let observation = root
             .as_deref()
-            .map_or(Err(NotReady::NotConfigured), observe);
+            .map_or(Err(NotReady::NotConfigured), |root| {
+                observe(root, origin.as_deref())
+            });
         let _ = supervisor.cast(DaemonMessage::CheckoutObserved {
             membership,
             root,

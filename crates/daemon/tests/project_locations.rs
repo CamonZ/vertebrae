@@ -26,6 +26,8 @@ use core::{config_dir, git, project_registry, spawn_core};
 
 #[path = "project_locations/delivery_order.rs"]
 mod delivery_order;
+#[path = "project_locations/repositories.rs"]
+mod repositories;
 
 const CORES: [&str; 2] = [
     "33333333-3333-3333-3333-333333333333",
@@ -57,6 +59,8 @@ struct Inventory {
     generation: String,
     sequence: u64,
     projects: BTreeSet<String>,
+    /// By ID, `ready` and `revision` of the declared repositories.
+    repositories: BTreeMap<String, (Value, Value)>,
     /// The connection the last snapshot came in on.
     connection: usize,
     /// What every accepted snapshot of this connection left.
@@ -68,6 +72,8 @@ struct State {
     /// The authorized origins of the account's projects.
     origins: BTreeMap<String, Option<String>>,
     inventories: BTreeMap<String, Inventory>,
+    /// The declared repositories; `None` for a Sacrum that knows none.
+    declared: Option<Vec<Value>>,
     /// The reason to refuse the next snapshot for.
     refuse_inventory: Option<&'static str>,
     /// Keep back the next answer with the authorized origins until notified.
@@ -347,14 +353,28 @@ impl State {
         inventory.generation = Uuid::new_v4().to_string();
         inventory.sequence = 0;
         inventory.history.clear();
-        json!({"version": 1, "generation": inventory.generation, "sequence": 0})
+        let mut opened = json!({
+            "version": 1, "generation": inventory.generation, "sequence": 0,
+        });
+        if self.declared.is_some() {
+            opened["versions"] = json!([1, 2]);
+        }
+        opened
     }
 
     fn take_inventory(&mut self, core: &str, report: &Value) -> Result<Value, &'static str> {
         let mut fields: Vec<_> = report.as_object().unwrap().keys().collect();
         fields.sort();
-        let expected = ["checkouts", "complete", "generation", "sequence", "version"];
+        let mut expected = vec!["checkouts", "complete", "generation", "sequence", "version"];
+        if self.declared.is_some() {
+            expected.extend(["repositories", "ttl_seconds"]);
+            expected.sort_unstable();
+        }
         assert_eq!(fields, expected);
+        assert_eq!(
+            report["version"],
+            if self.declared.is_some() { 2 } else { 1 }
+        );
         if let Some(reason) = self.refuse_inventory.take() {
             return Err(reason);
         }
@@ -378,9 +398,24 @@ impl State {
             return Err("unknown_project");
         }
 
+        let mut repositories = BTreeMap::new();
+        for entry in report["repositories"].as_array().into_iter().flatten() {
+            assert_eq!(entry.as_object().unwrap().len(), 4, "nothing local");
+            let is_declared = self.declared.iter().flatten().any(|declared| {
+                declared["id"] == entry["repository_id"] && declared["origin"] == entry["origin"]
+            });
+            if !is_declared {
+                return Err("unknown_repository");
+            }
+            let id = entry["repository_id"].as_str().unwrap().to_owned();
+            repositories.insert(id, (entry["ready"].clone(), entry["revision"].clone()));
+        }
+
         if report["complete"] == true {
             inventory.projects.clear();
+            inventory.repositories.clear();
         }
+        inventory.repositories.extend(repositories);
         inventory.projects.extend(listed);
         inventory.sequence = sequence;
         inventory.connection = connection;
@@ -577,6 +612,14 @@ async fn serve_graphql(mut stream: TcpStream, state: watch::Sender<Arc<Mutex<Sta
             held.notified().await;
         }
         data = json!({ "projects": projects });
+    }
+    if body["query"]
+        .as_str()
+        .unwrap()
+        .contains("ListDeclaredRepositories")
+    {
+        let declared = change_state(&state, |state| state.declared.clone().unwrap());
+        data = json!({ "projects": [{ "repositories": declared }] });
     }
     let answer = json!({ "data": data }).to_string();
     let _ = stream

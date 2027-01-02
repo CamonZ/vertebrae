@@ -53,6 +53,10 @@ the daemon, with the same project ID as on the desktop:
 vtb checkout add vertebrae <project-uuid> /srv/vertebrae
 ```
 
+If the project has several repositories, register
+[the folder around them](../SACRUM_CONFIG.md#projects-with-several-repositories) instead. Not
+all of them have to be on each machine.
+
 If the machine has the account token, `vtb init` in the clone does the same. It
 finds the project by the folder's name, so the folder must be named like the
 project's slug; otherwise it creates a new project.

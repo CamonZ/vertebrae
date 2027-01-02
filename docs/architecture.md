@@ -451,12 +451,24 @@ After every join the daemon opens a checkout inventory (`inventory_open`). Each 
 on opening and then at most once a minute, it asks for the account's projects and their
 authorized origins, looks through the configured roots, updates the discovered
 checkouts in the registry, and sends a `checkout_inventory`. That lists the IDs of the
-projects with a directory here, registered or discovered, and never a path or remote. It
+projects with a directory here, registered or discovered, and never a path. It
 is partial after an incomplete scan or with more than 500 projects. If the discovered
 checkouts changed, the daemon also asks for the enabled projects again and reports them on
 the same connection, even if the round started on an earlier one. A snapshot is only
 sent under the generation its round started in, so what was seen before a reconnect is
-looked at again. `crates/daemon/src/discovery.rs` scans and builds the snapshots, and
+looked at again.
+
+If Sacrum offers version 2 of the inventory, the round also asks for the declared
+repositories and lists those in the checkouts of their projects, with ID, origin and
+commit. `crates/daemon/src/repositories.rs` finds them: the checkout's own repository, or those
+directly in it if it is a folder (`Container` in `crates/project-registry`, which the chats
+use too). Two clones of one origin are reported as undecided. If anything in a folder
+could not be read, the snapshot is partial, so nothing is taken for absent. What is said about
+repositories expires after 180 seconds. The `checkout_report` of such a folder carries the
+commit of the repository with the project's own origin, which the daemon knows after its
+first round.
+
+`crates/daemon/src/discovery.rs` scans and builds the snapshots, and
 `daemon_supervisor/discovery.rs` runs the rounds. A Sacrum without inventories gets none,
 and then nothing is discovered. Discovery never changes which projects are enabled.
 
